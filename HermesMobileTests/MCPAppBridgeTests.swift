@@ -1,0 +1,129 @@
+import XCTest
+@testable import HermesMobile
+
+final class MCPAppBridgeTests: XCTestCase {
+    func testInitializeRepliesWithProtocolVersionAndHostContext() throws {
+        var bridge = Self.makeBridge()
+        let actions = bridge.receive(Self.data(#"{"jsonrpc":"2.0","id":1,"method":"ui/initialize","params":{}}"#))
+        let messages = try Self.messages(actions)
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertEqual(messages.first?["id"], .number(1))
+        let result = try Self.object(messages.first?["result"])
+        XCTAssertEqual(result["protocolVersion"], .string(MCPAppProtocol.protocolVersion))
+        XCTAssertNotNil(result["hostContext"])
+        XCTAssertEqual(bridge.phase, .awaitingInitialized)
+    }
+
+    func testHostSendsNothingUntilTheViewReportsInitialized() throws {
+        var bridge = Self.makeBridge(toolResult: Self.toolResult)
+        _ = bridge.receive(Self.initializeRequest)
+        let actions = bridge.receive(Self.data(#"{"jsonrpc":"2.0","method":"ui/notifications/size-changed","params":{}}"#))
+        XCTAssertEqual(actions, [])
+        XCTAssertEqual(bridge.phase, .awaitingInitialized)
+    }
+
+    func testInitializedSendsToolInputThenToolResult() throws {
+        var bridge = Self.makeBridge(toolArguments: .object(["seed": .number(4)]), toolResult: Self.toolResult)
+        _ = bridge.receive(Self.initializeRequest)
+        let messages = try Self.messages(bridge.receive(Self.initializedNotification))
+        XCTAssertEqual(messages.count, 2)
+        XCTAssertEqual(messages[0]["method"], .string("ui/notifications/tool-input"))
+        XCTAssertEqual(try Self.object(messages[0]["params"])["arguments"], .object(["seed": .number(4)]))
+        XCTAssertEqual(messages[1]["method"], .string("ui/notifications/tool-result"))
+        XCTAssertEqual(messages[1]["params"], Self.toolResult)
+        XCTAssertEqual(bridge.phase, .ready)
+    }
+
+    func testToolCallBeforeInitializedIsRejectedWithoutCallingTheBackend() throws {
+        var bridge = Self.makeBridge()
+        _ = bridge.receive(Self.initializeRequest)
+        let messages = try Self.messages(bridge.receive(Self.toolCall(id: 2, name: "increment")))
+        XCTAssertEqual(messages.first?["id"], .number(2))
+        XCTAssertNotNil(messages.first?["error"])
+    }
+
+    func testAppCallableToolIsForwardedAsAToolCall() {
+        var bridge = Self.makeBridge()
+        _ = bridge.receive(Self.initializeRequest)
+        _ = bridge.receive(Self.initializedNotification)
+        let actions = bridge.receive(Self.toolCall(id: 3, name: "increment"))
+        XCTAssertEqual(actions, [.callTool(id: .number(3), name: "increment", arguments: nil)])
+    }
+
+    func testToolOutsideTheAppAllowlistIsRefused() throws {
+        var bridge = Self.makeBridge()
+        _ = bridge.receive(Self.initializeRequest)
+        _ = bridge.receive(Self.initializedNotification)
+        let actions = bridge.receive(Self.toolCall(id: 4, name: "delete_everything"))
+        let messages = try Self.messages(actions)
+        XCTAssertEqual(messages.first?["id"], .number(4))
+        XCTAssertNotNil(messages.first?["error"])
+        XCTAssertFalse(actions.contains(where: { action in
+            if case .callTool = action { return true }
+            return false
+        }))
+    }
+
+    func testMalformedMessageGetsAnErrorWithNullID() throws {
+        var bridge = Self.makeBridge()
+        let messages = try Self.messages(bridge.receive(Self.data("not json")))
+        XCTAssertEqual(messages.first?["id"], .null)
+        XCTAssertNotNil(messages.first?["error"])
+    }
+
+    func testTornDownBridgeAnswersNothing() {
+        var bridge = Self.makeBridge()
+        bridge.teardown()
+        XCTAssertEqual(bridge.receive(Self.initializeRequest), [])
+        XCTAssertEqual(bridge.phase, .tornDown)
+    }
+
+    private static let toolResult: JSONValue = .object([
+        "content": .array([.object(["type": .string("text"), "text": .string("count is 1")])]),
+        "isError": .bool(false)
+    ])
+
+    private static let initializeRequest = data(#"{"jsonrpc":"2.0","id":1,"method":"ui/initialize","params":{}}"#)
+
+    private static let initializedNotification = data(#"{"jsonrpc":"2.0","method":"ui/notifications/initialized"}"#)
+
+    private static func toolCall(id: Int, name: String) -> Data {
+        data(#"{"jsonrpc":"2.0","id":\#(id),"method":"tools/call","params":{"name":"\#(name)"}}"#)
+    }
+
+    private static func makeBridge(toolArguments: JSONValue? = nil, toolResult: JSONValue? = nil) -> MCPAppBridge {
+        MCPAppBridge(configuration: MCPAppBridgeConfiguration(
+            hostInfo: .object(["name": .string("Hermex")]),
+            hostCapabilities: .object(["serverTools": .object([:])]),
+            hostContext: .object(["displayMode": .string("inline")]),
+            toolArguments: toolArguments,
+            toolResult: toolResult,
+            appCallableTools: ["increment"]
+        ))
+    }
+
+    private static func data(_ text: String) -> Data {
+        Data(text.utf8)
+    }
+
+    private static func messages(_ actions: [MCPAppBridgeAction]) throws -> [[String: JSONValue]] {
+        try actions.compactMap { action -> Data? in
+            if case let .send(message) = action { return message }
+            return nil
+        }.map { try object($0) }
+    }
+
+    private static func object(_ data: Data) throws -> [String: JSONValue] {
+        guard case let .object(fields) = try JSONDecoder().decode(JSONValue.self, from: data) else {
+            throw NotAnObject()
+        }
+        return fields
+    }
+
+    private static func object(_ value: JSONValue?) throws -> [String: JSONValue] {
+        guard case let .object(fields)? = value else { throw NotAnObject() }
+        return fields
+    }
+
+    private struct NotAnObject: Error {}
+}
