@@ -81,6 +81,16 @@ final class MCPAppSession {
         }
     }
 
+    func hostDisplayMode(_ mode: MCPAppDisplayMode) {
+        guard var currentBridge = bridge else { return }
+        guard let action = currentBridge.hostDisplayMode(mode) else { return }
+        bridge = currentBridge
+        displayMode = currentBridge.displayMode
+        if case let .send(message) = action {
+            emit(message)
+        }
+    }
+
     func teardown() {
         bridge?.teardown()
         bridge = nil

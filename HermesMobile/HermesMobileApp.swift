@@ -101,14 +101,9 @@ struct HermesMobileApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            Group {
-                if MCPAppDemoLaunch.isRequested {
-                    MCPAppDemoLaunch.Root()
-                } else {
-                    ContentView(authManager: authManager)
-                }
-            }
-            .preferredColorScheme(AppTheme.storedValue(appThemeRawValue).colorScheme)
+            ContentView(authManager: authManager)
+                .mcpAppDemoRoot()
+                .preferredColorScheme(AppTheme.storedValue(appThemeRawValue).colorScheme)
             .background(WindowBackgroundPainter())
             .appRootFont()
             .task(id: authManager.state) { await DevAutoLogin.run(authManager: authManager) }

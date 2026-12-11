@@ -25,7 +25,7 @@ struct MCPAppView: View {
     }
 }
 
-private struct MCPAppWebRepresentable: UIViewRepresentable {
+struct MCPAppWebRepresentable: UIViewRepresentable {
     let webView: WKWebView
 
     func makeUIView(context: Context) -> WKWebView {

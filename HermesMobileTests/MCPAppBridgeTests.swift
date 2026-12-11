@@ -113,6 +113,18 @@ final class MCPAppBridgeTests: XCTestCase {
         XCTAssertNotNil(try Self.messages(actions).first?["error"])
     }
 
+    func testHostLeavingFullscreenTellsTheView() throws {
+        var bridge = Self.makeBridge()
+        _ = bridge.receive(Self.initializeRequest)
+        _ = bridge.receive(Self.initializedNotification)
+        _ = bridge.receive(Self.data(#"{"jsonrpc":"2.0","id":7,"method":"ui/request-display-mode","params":{"mode":"fullscreen"}}"#))
+        let action = try XCTUnwrap(bridge.hostDisplayMode(.inline))
+        XCTAssertEqual(bridge.displayMode, .inline)
+        let messages = try Self.messages([action])
+        XCTAssertEqual(messages.first?["method"], .string("ui/notifications/host-context-changed"))
+        XCTAssertEqual(try Self.object(messages.first?["params"])["displayMode"], .string("inline"))
+    }
+
     func testFullscreenRequestIsGrantedAndUnknownModeKeepsCurrentMode() throws {
         var bridge = Self.makeBridge()
         _ = bridge.receive(Self.initializeRequest)

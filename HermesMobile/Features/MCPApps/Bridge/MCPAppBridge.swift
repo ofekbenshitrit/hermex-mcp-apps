@@ -69,6 +69,15 @@ struct MCPAppBridge: Sendable {
         phase = .tornDown
     }
 
+    mutating func hostDisplayMode(_ mode: MCPAppDisplayMode) -> MCPAppBridgeAction? {
+        guard phase == .ready, Self.supportedDisplayModes.contains(mode), mode != displayMode else { return nil }
+        displayMode = mode
+        return .send(MCPAppJSONRPC.notification(
+            .uiHostContextChanged,
+            params: .object(["displayMode": .string(mode.rawValue)])
+        ))
+    }
+
     private mutating func handleRequest(id: MCPAppJSONRPCID, method: String, params: JSONValue?) -> [MCPAppBridgeAction] {
         switch method {
         case MCPAppMethod.uiInitialize.rawValue:

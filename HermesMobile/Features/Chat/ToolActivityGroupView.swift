@@ -47,6 +47,7 @@ struct ToolActivityGroupView: View {
                 ToolCallLogRowView(entry: lastEntry)
                     .transition(newestRowTransition)
                     .id(lastEntry.id)
+                MCPAppCardList(toolCalls: group.toolCalls)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .contain)
