@@ -101,16 +101,22 @@ struct HermesMobileApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            ContentView(authManager: authManager)
-                .preferredColorScheme(AppTheme.storedValue(appThemeRawValue).colorScheme)
-                .background(WindowBackgroundPainter())
-                .appRootFont()
-                .task(id: authManager.state) { await DevAutoLogin.run(authManager: authManager) }
-                .overlay(alignment: .topLeading) {
-                    if HitchMeter.isEnabled {
-                        HitchMeterOverlay()
-                    }
+            Group {
+                if MCPAppDemoLaunch.isRequested {
+                    MCPAppDemoLaunch.Root()
+                } else {
+                    ContentView(authManager: authManager)
                 }
+            }
+            .preferredColorScheme(AppTheme.storedValue(appThemeRawValue).colorScheme)
+            .background(WindowBackgroundPainter())
+            .appRootFont()
+            .task(id: authManager.state) { await DevAutoLogin.run(authManager: authManager) }
+            .overlay(alignment: .topLeading) {
+                if HitchMeter.isEnabled {
+                    HitchMeterOverlay()
+                }
+            }
             #else
             ContentView(authManager: authManager)
                 .preferredColorScheme(AppTheme.storedValue(appThemeRawValue).colorScheme)
