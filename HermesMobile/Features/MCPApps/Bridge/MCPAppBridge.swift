@@ -3,6 +3,8 @@ import Foundation
 enum MCPAppBridgeAction: Equatable, Sendable {
     case send(Data)
     case callTool(id: MCPAppJSONRPCID, name: String, arguments: JSONValue?)
+    case openLink(id: MCPAppJSONRPCID, url: URL)
+    case resize(width: Double, height: Double)
 }
 
 struct MCPAppBridgeConfiguration: Equatable, Sendable {
@@ -14,6 +16,19 @@ struct MCPAppBridgeConfiguration: Equatable, Sendable {
     let appCallableTools: Set<String>
 }
 
+private struct MCPAppOpenLinkParams: Decodable, Equatable, Sendable {
+    let url: String
+}
+
+private struct MCPAppDisplayModeParams: Decodable, Equatable, Sendable {
+    let mode: String
+}
+
+private struct MCPAppSizeParams: Decodable, Equatable, Sendable {
+    let width: Double
+    let height: Double
+}
+
 struct MCPAppBridge: Sendable {
     enum Phase: Equatable, Sendable {
         case awaitingInitialize
@@ -22,7 +37,10 @@ struct MCPAppBridge: Sendable {
         case tornDown
     }
 
+    static let supportedDisplayModes: Set<MCPAppDisplayMode> = [.inline, .fullscreen]
+
     private(set) var phase: Phase = .awaitingInitialize
+    private(set) var displayMode: MCPAppDisplayMode = .inline
     private let configuration: MCPAppBridgeConfiguration
 
     init(configuration: MCPAppBridgeConfiguration) {
@@ -40,8 +58,8 @@ struct MCPAppBridge: Sendable {
         switch message {
         case let .request(id, method, params):
             return handleRequest(id: id, method: method, params: params)
-        case let .notification(method, _):
-            return handleNotification(method: method)
+        case let .notification(method, params):
+            return handleNotification(method: method, params: params)
         case .response:
             return []
         }
@@ -70,24 +88,52 @@ struct MCPAppBridge: Sendable {
                 return [.send(MCPAppJSONRPC.error(id: id, code: .invalidParams, message: "tool is not callable from the app"))]
             }
             return [.callTool(id: id, name: call.name, arguments: call.arguments)]
+        case MCPAppMethod.uiOpenLink.rawValue:
+            guard phase == .ready else {
+                return [.send(MCPAppJSONRPC.error(id: id, code: .invalidRequest, message: "not initialized"))]
+            }
+            guard let link = MCPAppJSONRPC.decodeParams(MCPAppOpenLinkParams.self, from: params),
+                  let url = URL(string: link.url),
+                  let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+                  url.host != nil
+            else {
+                return [.send(MCPAppJSONRPC.error(id: id, code: .denied, message: "Invalid URL"))]
+            }
+            return [.openLink(id: id, url: url)]
+        case MCPAppMethod.uiRequestDisplayMode.rawValue:
+            guard phase == .ready else {
+                return [.send(MCPAppJSONRPC.error(id: id, code: .invalidRequest, message: "not initialized"))]
+            }
+            if let request = MCPAppJSONRPC.decodeParams(MCPAppDisplayModeParams.self, from: params),
+               let mode = MCPAppDisplayMode(rawValue: request.mode),
+               Self.supportedDisplayModes.contains(mode) {
+                displayMode = mode
+            }
+            return [.send(MCPAppJSONRPC.result(id: id, value: .object(["mode": .string(displayMode.rawValue)])))]
         default:
             return [.send(MCPAppJSONRPC.error(id: id, code: .methodNotFound, message: "unsupported method"))]
         }
     }
 
-    private mutating func handleNotification(method: String) -> [MCPAppBridgeAction] {
-        guard method == MCPAppMethod.uiInitialized.rawValue, phase == .awaitingInitialized else { return [] }
-        phase = .ready
-        var actions: [MCPAppBridgeAction] = [
-            .send(MCPAppJSONRPC.notification(
-                .uiToolInput,
-                params: .object(["arguments": configuration.toolArguments ?? .object([:])])
-            ))
-        ]
-        if let toolResult = configuration.toolResult {
-            actions.append(.send(MCPAppJSONRPC.notification(.uiToolResult, params: toolResult)))
+    private mutating func handleNotification(method: String, params: JSONValue?) -> [MCPAppBridgeAction] {
+        if method == MCPAppMethod.uiInitialized.rawValue, phase == .awaitingInitialized {
+            phase = .ready
+            var actions: [MCPAppBridgeAction] = [
+                .send(MCPAppJSONRPC.notification(
+                    .uiToolInput,
+                    params: .object(["arguments": configuration.toolArguments ?? .object([:])])
+                ))
+            ]
+            if let toolResult = configuration.toolResult {
+                actions.append(.send(MCPAppJSONRPC.notification(.uiToolResult, params: toolResult)))
+            }
+            return actions
         }
-        return actions
+        if method == MCPAppMethod.uiSizeChanged.rawValue, phase == .ready,
+           let size = MCPAppJSONRPC.decodeParams(MCPAppSizeParams.self, from: params) {
+            return [.resize(width: size.width, height: size.height)]
+        }
+        return []
     }
 
     private var initializeResult: JSONValue {

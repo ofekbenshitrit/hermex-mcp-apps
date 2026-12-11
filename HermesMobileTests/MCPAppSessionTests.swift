@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class MCPAppSessionTests: XCTestCase {
     func testLoadingKnownResourceReachesReadyWithItsHTML() async {
-        let session = MCPAppSession(backend: MockMCPAppBackend(), send: { _ in })
+        let session = Self.makeSession(backend: MockMCPAppBackend())
         await session.load(resourceURI: MockMCPAppBackend.counterURI, toolArguments: nil, toolResult: nil)
         XCTAssertEqual(session.state, .ready)
         XCTAssertNotNil(session.html)
@@ -12,21 +12,21 @@ final class MCPAppSessionTests: XCTestCase {
     }
 
     func testUnknownResourceFails() async {
-        let session = MCPAppSession(backend: MockMCPAppBackend(), send: { _ in })
+        let session = Self.makeSession(backend: MockMCPAppBackend())
         await session.load(resourceURI: "ui://missing/app", toolArguments: nil, toolResult: nil)
         XCTAssertEqual(session.state, .failed)
         XCTAssertNil(session.html)
     }
 
     func testMalformedResourceURIFails() async {
-        let session = MCPAppSession(backend: MockMCPAppBackend(), send: { _ in })
+        let session = Self.makeSession(backend: MockMCPAppBackend())
         await session.load(resourceURI: "https://example.com/app", toolArguments: nil, toolResult: nil)
         XCTAssertEqual(session.state, .failed)
     }
 
     func testHandshakeThenTapIncrementsBackendAndRepliesToTheView() async throws {
         let outbox = Outbox()
-        let session = MCPAppSession(backend: MockMCPAppBackend(), send: { outbox.messages.append($0) })
+        let session = Self.makeSession(backend: MockMCPAppBackend(), outbox: outbox)
         await session.load(resourceURI: MockMCPAppBackend.counterURI, toolArguments: nil, toolResult: nil)
 
         await session.receive(Self.data(#"{"jsonrpc":"2.0","id":1,"method":"ui/initialize","params":{}}"#))
@@ -45,7 +45,7 @@ final class MCPAppSessionTests: XCTestCase {
     func testToolOutsideAllowlistGetsAnErrorAndNoBackendCall() async throws {
         let backend = MockMCPAppBackend()
         let outbox = Outbox()
-        let session = MCPAppSession(backend: backend, send: { outbox.messages.append($0) })
+        let session = Self.makeSession(backend: backend, outbox: outbox)
         await session.load(resourceURI: MockMCPAppBackend.counterURI, toolArguments: nil, toolResult: nil)
         await session.receive(Self.data(#"{"jsonrpc":"2.0","id":1,"method":"ui/initialize","params":{}}"#))
         await session.receive(Self.data(#"{"jsonrpc":"2.0","method":"ui/notifications/initialized"}"#))
@@ -56,14 +56,49 @@ final class MCPAppSessionTests: XCTestCase {
         XCTAssertEqual(count, 0)
     }
 
+    func testReadyViewOpensAnHTTPSLinkThroughTheHost() async throws {
+        let outbox = Outbox()
+        let opened = URLRecorder()
+        let session = Self.makeSession(backend: MockMCPAppBackend(), outbox: outbox, opened: opened)
+        await session.load(resourceURI: MockMCPAppBackend.counterURI, toolArguments: nil, toolResult: nil)
+        await session.receive(Self.data(#"{"jsonrpc":"2.0","id":1,"method":"ui/initialize","params":{}}"#))
+        await session.receive(Self.data(#"{"jsonrpc":"2.0","method":"ui/notifications/initialized"}"#))
+        await session.receive(Self.data(#"{"jsonrpc":"2.0","id":9,"method":"ui/open-link","params":{"url":"https://example.com/docs"}}"#))
+
+        XCTAssertEqual(opened.urls, [URL(string: "https://example.com/docs")!])
+        XCTAssertEqual(try Self.object(outbox.messages.last ?? Data())["id"], .number(9))
+    }
+
+    func testViewSizeChangeIsExposedToTheHost() async {
+        let session = Self.makeSession(backend: MockMCPAppBackend())
+        await session.load(resourceURI: MockMCPAppBackend.counterURI, toolArguments: nil, toolResult: nil)
+        await session.receive(Self.data(#"{"jsonrpc":"2.0","id":1,"method":"ui/initialize","params":{}}"#))
+        await session.receive(Self.data(#"{"jsonrpc":"2.0","method":"ui/notifications/initialized"}"#))
+        await session.receive(Self.data(#"{"jsonrpc":"2.0","method":"ui/notifications/size-changed","params":{"width":320,"height":140}}"#))
+
+        XCTAssertEqual(session.contentSize, MCPAppContentSize(width: 320, height: 140))
+    }
+
     func testTornDownSessionSendsNothingAfterward() async {
         let outbox = Outbox()
-        let session = MCPAppSession(backend: MockMCPAppBackend(), send: { outbox.messages.append($0) })
+        let session = Self.makeSession(backend: MockMCPAppBackend(), outbox: outbox)
         await session.load(resourceURI: MockMCPAppBackend.counterURI, toolArguments: nil, toolResult: nil)
         session.teardown()
         await session.receive(Self.data(#"{"jsonrpc":"2.0","id":1,"method":"ui/initialize","params":{}}"#))
         XCTAssertEqual(session.state, .tornDown)
         XCTAssertTrue(outbox.messages.isEmpty)
+    }
+
+    private static func makeSession(
+        backend: any MCPAppBackend,
+        outbox: Outbox = Outbox(),
+        opened: URLRecorder = URLRecorder()
+    ) -> MCPAppSession {
+        MCPAppSession(
+            backend: backend,
+            send: { outbox.messages.append($0) },
+            openURL: { opened.urls.append($0) }
+        )
     }
 
     private static func data(_ text: String) -> Data {
@@ -86,5 +121,9 @@ final class MCPAppSessionTests: XCTestCase {
 
     private final class Outbox {
         var messages: [Data] = []
+    }
+
+    private final class URLRecorder {
+        var urls: [URL] = []
     }
 }

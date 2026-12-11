@@ -78,6 +78,53 @@ final class MCPAppBridgeTests: XCTestCase {
         XCTAssertEqual(bridge.phase, .tornDown)
     }
 
+    func testSizeChangeIsIgnoredBeforeTheViewIsReady() {
+        var bridge = Self.makeBridge()
+        _ = bridge.receive(Self.initializeRequest)
+        let actions = bridge.receive(Self.data(#"{"jsonrpc":"2.0","method":"ui/notifications/size-changed","params":{"width":320,"height":140}}"#))
+        XCTAssertEqual(actions, [])
+    }
+
+    func testSizeChangeAfterReadyIsReportedToTheHost() {
+        var bridge = Self.makeBridge()
+        _ = bridge.receive(Self.initializeRequest)
+        _ = bridge.receive(Self.initializedNotification)
+        let actions = bridge.receive(Self.data(#"{"jsonrpc":"2.0","method":"ui/notifications/size-changed","params":{"width":320,"height":140}}"#))
+        XCTAssertEqual(actions, [.resize(width: 320, height: 140)])
+    }
+
+    func testHTTPSLinkIsForwardedToTheHost() {
+        var bridge = Self.makeBridge()
+        _ = bridge.receive(Self.initializeRequest)
+        _ = bridge.receive(Self.initializedNotification)
+        let actions = bridge.receive(Self.data(#"{"jsonrpc":"2.0","id":5,"method":"ui/open-link","params":{"url":"https://example.com/docs"}}"#))
+        XCTAssertEqual(actions, [.openLink(id: .number(5), url: URL(string: "https://example.com/docs")!)])
+    }
+
+    func testNonWebLinkIsRefused() throws {
+        var bridge = Self.makeBridge()
+        _ = bridge.receive(Self.initializeRequest)
+        _ = bridge.receive(Self.initializedNotification)
+        let actions = bridge.receive(Self.data(#"{"jsonrpc":"2.0","id":6,"method":"ui/open-link","params":{"url":"javascript:alert(1)"}}"#))
+        XCTAssertFalse(actions.contains(where: { action in
+            if case .openLink = action { return true }
+            return false
+        }))
+        XCTAssertNotNil(try Self.messages(actions).first?["error"])
+    }
+
+    func testFullscreenRequestIsGrantedAndUnknownModeKeepsCurrentMode() throws {
+        var bridge = Self.makeBridge()
+        _ = bridge.receive(Self.initializeRequest)
+        _ = bridge.receive(Self.initializedNotification)
+        let granted = try Self.messages(bridge.receive(Self.data(#"{"jsonrpc":"2.0","id":7,"method":"ui/request-display-mode","params":{"mode":"fullscreen"}}"#)))
+        XCTAssertEqual(try Self.object(granted.first?["result"])["mode"], .string("fullscreen"))
+        XCTAssertEqual(bridge.displayMode, .fullscreen)
+
+        let unknown = try Self.messages(bridge.receive(Self.data(#"{"jsonrpc":"2.0","id":8,"method":"ui/request-display-mode","params":{"mode":"pip"}}"#)))
+        XCTAssertEqual(try Self.object(unknown.first?["result"])["mode"], .string("fullscreen"))
+    }
+
     private static let toolResult: JSONValue = .object([
         "content": .array([.object(["type": .string("text"), "text": .string("count is 1")])]),
         "isError": .bool(false)

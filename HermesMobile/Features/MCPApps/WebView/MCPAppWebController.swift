@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import WebKit
 
 @MainActor
@@ -25,6 +26,8 @@ final class MCPAppWebController: NSObject, WKScriptMessageHandler, WKNavigationD
         webView.uiDelegate = self
         session = MCPAppSession(backend: backend, send: { [weak self] message in
             self?.deliver(message)
+        }, openURL: { url in
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
         })
     }
 

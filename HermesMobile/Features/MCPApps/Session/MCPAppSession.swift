@@ -1,6 +1,11 @@
 import Foundation
 import Observation
 
+struct MCPAppContentSize: Equatable, Sendable {
+    let width: Double
+    let height: Double
+}
+
 @MainActor
 @Observable
 final class MCPAppSession {
@@ -14,13 +19,17 @@ final class MCPAppSession {
     private(set) var state: State = .loading
     private(set) var html: String?
     private(set) var contentSecurityPolicy: String?
+    private(set) var contentSize: MCPAppContentSize?
+    private(set) var displayMode: MCPAppDisplayMode = .inline
     private var bridge: MCPAppBridge?
     private let backend: any MCPAppBackend
     private let send: (Data) -> Void
+    private let openURL: (URL) -> Void
 
-    init(backend: any MCPAppBackend, send: @escaping (Data) -> Void) {
+    init(backend: any MCPAppBackend, send: @escaping (Data) -> Void, openURL: @escaping (URL) -> Void) {
         self.backend = backend
         self.send = send
+        self.openURL = openURL
     }
 
     func load(resourceURI: String, toolArguments: JSONValue?, toolResult: JSONValue?) async {
@@ -56,12 +65,18 @@ final class MCPAppSession {
         guard var currentBridge = bridge else { return }
         let actions = currentBridge.receive(data)
         bridge = currentBridge
+        displayMode = currentBridge.displayMode
         for action in actions {
             switch action {
             case let .send(message):
                 emit(message)
             case let .callTool(id, name, arguments):
                 await callTool(id: id, name: name, arguments: arguments)
+            case let .openLink(id, url):
+                openURL(url)
+                emit(MCPAppJSONRPC.result(id: id, value: .object([:])))
+            case let .resize(width, height):
+                contentSize = MCPAppContentSize(width: width, height: height)
             }
         }
     }
@@ -94,7 +109,7 @@ final class MCPAppSession {
     private static var hostContext: JSONValue {
         .object([
             "displayMode": .string("inline"),
-            "availableDisplayModes": .array([.string("inline")]),
+            "availableDisplayModes": .array([.string("inline"), .string("fullscreen")]),
             "platform": .string("mobile"),
             "locale": .string(Locale.current.identifier.replacingOccurrences(of: "_", with: "-")),
             "timeZone": .string(TimeZone.current.identifier)
