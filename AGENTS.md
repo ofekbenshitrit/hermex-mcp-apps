@@ -87,3 +87,8 @@ This checkout tracks upstream Hermex. Fork-only behavior stays in new files. An 
 - A button arrangement that differs from upstream is a `ViewModifier` in a new file, applied once.
 - A new Swift file's `project.pbxproj` hunk lists only that file. Leave the rest of the project file untouched.
 - Leave upstream formatting, ordering, and surrounding lines as they are.
+- Read `UPSTREAM_MAINTENANCE.md` before any Git, upstream-sync, or architecture change. Keep this repo public and keep its fork relationship: `origin` is `ofekbenshitrit/hermex-mcp-apps`, `upstream` is `uzairansaruzi/hermex`, both on `master`.
+- Never change remotes, visibility, branch configuration, or fork settings without the maintainer's explicit approval, and never detach the fork or replace it with an independent copy.
+- Never add a permanent fork of `NousResearch/hermes-agent` without first explaining why it is unavoidable and presenting alternatives.
+- MCP Apps code lives in `HermesMobile/Features/MCPApps/`, with tests in `HermesMobileTests/MCPApp*Tests.swift`. Keep edits to existing files minimal and record each one in `UPSTREAM_MAINTENANCE.md`.
+- When upstream changes conflict with MCP Apps code, explain the implications before choosing a resolution. Never assume MCP Apps code takes priority.
