@@ -104,14 +104,14 @@ struct HermesMobileApp: App {
             ContentView(authManager: authManager)
                 .mcpAppDemoRoot()
                 .preferredColorScheme(AppTheme.storedValue(appThemeRawValue).colorScheme)
-            .background(WindowBackgroundPainter())
-            .appRootFont()
-            .task(id: authManager.state) { await DevAutoLogin.run(authManager: authManager) }
-            .overlay(alignment: .topLeading) {
-                if HitchMeter.isEnabled {
-                    HitchMeterOverlay()
+                .background(WindowBackgroundPainter())
+                .appRootFont()
+                .task(id: authManager.state) { await DevAutoLogin.run(authManager: authManager) }
+                .overlay(alignment: .topLeading) {
+                    if HitchMeter.isEnabled {
+                        HitchMeterOverlay()
+                    }
                 }
-            }
             #else
             ContentView(authManager: authManager)
                 .preferredColorScheme(AppTheme.storedValue(appThemeRawValue).colorScheme)
