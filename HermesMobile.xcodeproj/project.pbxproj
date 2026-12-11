@@ -750,6 +750,10 @@
 		21F1890CB7BF40D999C99ECA /* MCPAppSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5557E520A2F64025AE83226A /* MCPAppSession.swift */; };
 		B1AA1A21034443999508A912 /* MCPAppBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11837EAE803D45F2B367AC53 /* MCPAppBridgeTests.swift */; };
 		06E139F0C03D46EB92658A8D /* MCPAppSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 036DF80C75CC4E0BAA1A66A8 /* MCPAppSessionTests.swift */; };
+		C783EE1B373D4568B7A290D7 /* MCPAppDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0E87FABA85244049F842ACB /* MCPAppDocument.swift */; };
+		099480564C644AD8AFB836CC /* MCPAppWebController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B387C700E34A63ADAAC931 /* MCPAppWebController.swift */; };
+		91723B8F76BB4F97A47FD042 /* MCPAppView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 671CD874E7BA408D88E8C548 /* MCPAppView.swift */; };
+		5BD848A6D8A340CB83F10772 /* MCPAppDocumentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C901637F792843BEABAE8BA5 /* MCPAppDocumentTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1548,12 +1552,18 @@
 		90F5C5F51C4243A7889B0290 /* Session */ = {isa = PBXGroup; children = (
 				5557E520A2F64025AE83226A /* MCPAppSession.swift */,
 			); path = Session; sourceTree = "<group>"; };
+		CC6534DE62474FF7BA5F3323 /* WebView */ = {isa = PBXGroup; children = (
+				C0E87FABA85244049F842ACB /* MCPAppDocument.swift */,
+				15B387C700E34A63ADAAC931 /* MCPAppWebController.swift */,
+				671CD874E7BA408D88E8C548 /* MCPAppView.swift */,
+			); path = WebView; sourceTree = "<group>"; };
 		8A53F50184624C8391FEDFE1 /* MCPApps */ = {isa = PBXGroup; children = (
 				C3DDBE52F299452790068471 /* Protocol */,
 				D6F3A6BF5B9D45AC83B5A09D /* Security */,
 				0F9E036C05414B3A805F3ABF /* Backend */,
 				97CEDD8C60D2496FBCC4391F /* Bridge */,
 				90F5C5F51C4243A7889B0290 /* Session */,
+				CC6534DE62474FF7BA5F3323 /* WebView */,
 			); path = MCPApps; sourceTree = "<group>"; };
 		0F2E5568DCA0440AB7DA45BE /* MCPAppBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPAppBackend.swift; sourceTree = "<group>"; };
 		26AF029AC4E3464FA9F2EC87 /* MockMCPAppBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockMCPAppBackend.swift; sourceTree = "<group>"; };
@@ -1561,6 +1571,10 @@
 		5557E520A2F64025AE83226A /* MCPAppSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPAppSession.swift; sourceTree = "<group>"; };
 		11837EAE803D45F2B367AC53 /* MCPAppBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPAppBridgeTests.swift; sourceTree = "<group>"; };
 		036DF80C75CC4E0BAA1A66A8 /* MCPAppSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPAppSessionTests.swift; sourceTree = "<group>"; };
+		C0E87FABA85244049F842ACB /* MCPAppDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPAppDocument.swift; sourceTree = "<group>"; };
+		15B387C700E34A63ADAAC931 /* MCPAppWebController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPAppWebController.swift; sourceTree = "<group>"; };
+		671CD874E7BA408D88E8C548 /* MCPAppView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPAppView.swift; sourceTree = "<group>"; };
+		C901637F792843BEABAE8BA5 /* MCPAppDocumentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPAppDocumentTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1691,6 +1705,7 @@
 				C44F06CED7FD4992A92256D3 /* MCPAppSecurityPolicyTests.swift */,
 				11837EAE803D45F2B367AC53 /* MCPAppBridgeTests.swift */,
 				036DF80C75CC4E0BAA1A66A8 /* MCPAppSessionTests.swift */,
+				C901637F792843BEABAE8BA5 /* MCPAppDocumentTests.swift */,
 				4A6ABCD131F0EF3A6368B7C8 /* ScreenSessionTests.swift */,
 				642EA013D5ADD8D1B4FA3936 /* RFBDecoderTests.swift */,
 				B235F2E82C1F89AFDC0447FD /* BotAvatarLibraryTests.swift */,
@@ -2853,6 +2868,9 @@
 				1B491EDF4CFC4985870DFC48 /* MockMCPAppBackend.swift in Sources */,
 				02ADFA76FB5040B7998B80B4 /* MCPAppBridge.swift in Sources */,
 				21F1890CB7BF40D999C99ECA /* MCPAppSession.swift in Sources */,
+				C783EE1B373D4568B7A290D7 /* MCPAppDocument.swift in Sources */,
+				099480564C644AD8AFB836CC /* MCPAppWebController.swift in Sources */,
+				91723B8F76BB4F97A47FD042 /* MCPAppView.swift in Sources */,
 				79EEC8486030DA04A092D557 /* ScreenCanvas.swift in Sources */,
 				D5D7BC7A9A48E1E101C20E93 /* ScreenInput.swift in Sources */,
 				D54C4191484B7E0927A7C9BD /* ScreenControl.swift in Sources */,
@@ -3315,6 +3333,7 @@
 				A84933687D41469883529817 /* MCPAppSecurityPolicyTests.swift in Sources */,
 				B1AA1A21034443999508A912 /* MCPAppBridgeTests.swift in Sources */,
 				06E139F0C03D46EB92658A8D /* MCPAppSessionTests.swift in Sources */,
+				5BD848A6D8A340CB83F10772 /* MCPAppDocumentTests.swift in Sources */,
 				FD6887A5B7CABFF85B74F360 /* ScreenSessionTests.swift in Sources */,
 				3C47C99D373EDF30CDEAAED1 /* RFBDecoderTests.swift in Sources */,
 				A4790000000000000000E006 /* PushRegistrationTests.swift in Sources */,

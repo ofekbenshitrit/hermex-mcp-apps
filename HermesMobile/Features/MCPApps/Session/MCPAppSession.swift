@@ -13,6 +13,7 @@ final class MCPAppSession {
 
     private(set) var state: State = .loading
     private(set) var html: String?
+    private(set) var contentSecurityPolicy: String?
     private var bridge: MCPAppBridge?
     private let backend: any MCPAppBackend
     private let send: (Data) -> Void
@@ -36,6 +37,7 @@ final class MCPAppSession {
                 return
             }
             html = resource.html
+            contentSecurityPolicy = MCPAppSecurityPolicy.contentSecurityPolicy(for: resource.meta.csp)
             bridge = MCPAppBridge(configuration: MCPAppBridgeConfiguration(
                 hostInfo: Self.hostInfo,
                 hostCapabilities: .object(["serverTools": .object([:])]),

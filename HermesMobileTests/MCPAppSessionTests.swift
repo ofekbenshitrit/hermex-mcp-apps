@@ -8,6 +8,7 @@ final class MCPAppSessionTests: XCTestCase {
         await session.load(resourceURI: MockMCPAppBackend.counterURI, toolArguments: nil, toolResult: nil)
         XCTAssertEqual(session.state, .ready)
         XCTAssertNotNil(session.html)
+        XCTAssertEqual(session.contentSecurityPolicy?.hasPrefix("default-src 'none'"), true)
     }
 
     func testUnknownResourceFails() async {
