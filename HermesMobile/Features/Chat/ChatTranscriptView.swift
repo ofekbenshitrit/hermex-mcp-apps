@@ -737,6 +737,8 @@ struct ChatTranscriptMessageBlock: View, Equatable {
                     )
                 }
 
+                MCPAppCardList(toolCalls: toolCallGroups.flatMap(\.toolCalls) + liveToolCalls)
+
                 if showsActivity {
                     Group {
                         if showsThinkingAndToolCards {

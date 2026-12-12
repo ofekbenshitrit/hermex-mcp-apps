@@ -15,13 +15,50 @@ struct MCPAppCardList: View {
     let toolCalls: [ToolCall]
 
     @Environment(\.mcpAppBackend) private var backend
+    @State private var attachments: [MCPAppAttachment] = []
+    @State private var didResolve = false
+
+    private var resolvedBackend: (any MCPAppBackend)? {
+        backend ?? HermesMCPAppBackends.current
+    }
 
     var body: some View {
-        if let backend {
-            ForEach(MCPAppAttachmentReader.attachments(in: toolCalls)) { attachment in
-                MCPAppCardView(backend: backend, attachment: attachment)
+        let resolved = resolvedBackend
+        Group {
+            if !didResolve, resolved != nil, !toolCalls.isEmpty {
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: MCPAppCardMetrics.fallbackHeight)
+            }
+            if let resolved {
+                ForEach(attachments) { attachment in
+                    MCPAppCardView(backend: resolved, attachment: attachment)
+                }
             }
         }
+        .task(id: Self.loadID(backend: resolved, toolCalls: toolCalls)) {
+            didResolve = false
+            if resolved == nil {
+                HermesConnectionLog.logger.error("mcp apps card list missing backend")
+            }
+            attachments = await Self.attachments(for: toolCalls, backend: resolved)
+            didResolve = true
+        }
+    }
+
+    private static func loadID(backend: (any MCPAppBackend)?, toolCalls: [ToolCall]) -> String {
+        let backendID = backend.map { String(UInt(bitPattern: ObjectIdentifier($0))) } ?? "off"
+        return backendID + "\u{1f}" + toolCalls.map(\.id).joined(separator: "\u{1f}")
+    }
+
+    private static func attachments(for toolCalls: [ToolCall], backend: (any MCPAppBackend)?) async -> [MCPAppAttachment] {
+        guard let backend else { return [] }
+        var found: [MCPAppAttachment] = []
+        for toolCall in toolCalls {
+            if let attachment = await backend.attachment(matching: toolCall) {
+                found.append(attachment)
+            }
+        }
+        return found
     }
 }
 

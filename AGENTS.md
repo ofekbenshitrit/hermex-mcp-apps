@@ -74,3 +74,16 @@ Before finishing UI or behavior changes, check every surface that applies:
 - `docs/agents/i18n.md` — localization, String Catalog, plurals, RTL
 - `docs/agents/issue-tracker.md`, `docs/agents/triage-labels.md` — issues, milestones, labels
 - `docs/agents/feature-gap-index.md`, `#1668` — legacy webui parity and Hermes parity epic
+- `docs/agents/fork-merges.md` — fork-only changes that stay easy to rebase onto upstream
+
+## Fork
+
+This checkout tracks upstream Hermex. Fork-only behavior stays in new files. An upstream file changes only to call that file, in one place. Details and examples: `docs/agents/fork-merges.md`.
+
+- Keep fork work on its own branch, one concern per commit, and rebase it onto upstream. Leave it off unrelated feature branches.
+- Extend a setting, color token, or environment value that already exists before editing a view body.
+- Colors go through `AppColor`, `ColorTheme`, and the stored accent (`docs/agents/theming.md`).
+- Whole-chat direction is the Right-to-Left Chat Layout setting. Per-message direction is a pure function applied around the message body. Code, diffs, URLs, and math stay left-to-right.
+- A button arrangement that differs from upstream is a `ViewModifier` in a new file, applied once.
+- A new Swift file's `project.pbxproj` hunk lists only that file. Leave the rest of the project file untouched.
+- Leave upstream formatting, ordering, and surrounding lines as they are.

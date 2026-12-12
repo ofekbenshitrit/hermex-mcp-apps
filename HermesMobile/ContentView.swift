@@ -589,6 +589,7 @@ struct HermesServerHome: View {
                 .id(tab)
             }
         }
+        .mcpAppHermesBackend(connection: sessions?.entry.connection, server: server)
         .sheet(isPresented: isPresenting(.sheet), onDismiss: readConnection) {
             NavigationStack {
                 SettingsView(authManager: authManager, server: server)

@@ -757,6 +757,8 @@
 		0DC99F030CF5420BA9DEB243 /* MCPAppDemoLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC6C7E94F5DE411B87C096F3 /* MCPAppDemoLaunch.swift */; };
 		7F6059BAD5E84C7DA98DC576 /* MCPAppAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 370500804D604014AA7F31DF /* MCPAppAttachment.swift */; };
 		093997FA0103478CBA6E1D7F /* MCPAppCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C111C1E07A19465FAFA784F4 /* MCPAppCardView.swift */; };
+		F19B2A64C0D84E7A91AB33C2 /* HermesMCPAppBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8E4C1D07B2F49A1B6C3D5E0 /* HermesMCPAppBackend.swift */; };
+		2E7F4B90C1A643D8B5E09A14 /* HermesMCPAppBackendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C0D91E4A5B7483F8E2A11D7 /* HermesMCPAppBackendTests.swift */; };
 		B0C9130C98F84A33904CBE3F /* MCPAppAttachmentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1135907BA8B1427DB2ACE6DE /* MCPAppAttachmentTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -1549,6 +1551,7 @@
 			); path = Security; sourceTree = "<group>"; };
 		0F9E036C05414B3A805F3ABF /* Backend */ = {isa = PBXGroup; children = (
 				0F2E5568DCA0440AB7DA45BE /* MCPAppBackend.swift */,
+				A8E4C1D07B2F49A1B6C3D5E0 /* HermesMCPAppBackend.swift */,
 				26AF029AC4E3464FA9F2EC87 /* MockMCPAppBackend.swift */,
 			); path = Backend; sourceTree = "<group>"; };
 		97CEDD8C60D2496FBCC4391F /* Bridge */ = {isa = PBXGroup; children = (
@@ -1588,6 +1591,8 @@
 		FC6C7E94F5DE411B87C096F3 /* MCPAppDemoLaunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPAppDemoLaunch.swift; sourceTree = "<group>"; };
 		370500804D604014AA7F31DF /* MCPAppAttachment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPAppAttachment.swift; sourceTree = "<group>"; };
 		C111C1E07A19465FAFA784F4 /* MCPAppCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPAppCardView.swift; sourceTree = "<group>"; };
+		A8E4C1D07B2F49A1B6C3D5E0 /* HermesMCPAppBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesMCPAppBackend.swift; sourceTree = "<group>"; };
+		6C0D91E4A5B7483F8E2A11D7 /* HermesMCPAppBackendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesMCPAppBackendTests.swift; sourceTree = "<group>"; };
 		1135907BA8B1427DB2ACE6DE /* MCPAppAttachmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPAppAttachmentTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -1720,6 +1725,7 @@
 				11837EAE803D45F2B367AC53 /* MCPAppBridgeTests.swift */,
 				036DF80C75CC4E0BAA1A66A8 /* MCPAppSessionTests.swift */,
 				1135907BA8B1427DB2ACE6DE /* MCPAppAttachmentTests.swift */,
+				6C0D91E4A5B7483F8E2A11D7 /* HermesMCPAppBackendTests.swift */,
 				C901637F792843BEABAE8BA5 /* MCPAppDocumentTests.swift */,
 				4A6ABCD131F0EF3A6368B7C8 /* ScreenSessionTests.swift */,
 				642EA013D5ADD8D1B4FA3936 /* RFBDecoderTests.swift */,
@@ -2881,6 +2887,7 @@
 				ED16F8ADA25441969748B33B /* MCPAppSecurityPolicy.swift in Sources */,
 				A1167546F7AD4F649C9B56B5 /* MCPAppBackend.swift in Sources */,
 				1B491EDF4CFC4985870DFC48 /* MockMCPAppBackend.swift in Sources */,
+				F19B2A64C0D84E7A91AB33C2 /* HermesMCPAppBackend.swift in Sources */,
 				02ADFA76FB5040B7998B80B4 /* MCPAppBridge.swift in Sources */,
 				21F1890CB7BF40D999C99ECA /* MCPAppSession.swift in Sources */,
 				7F6059BAD5E84C7DA98DC576 /* MCPAppAttachment.swift in Sources */,
@@ -3352,6 +3359,7 @@
 				B1AA1A21034443999508A912 /* MCPAppBridgeTests.swift in Sources */,
 				06E139F0C03D46EB92658A8D /* MCPAppSessionTests.swift in Sources */,
 				B0C9130C98F84A33904CBE3F /* MCPAppAttachmentTests.swift in Sources */,
+				2E7F4B90C1A643D8B5E09A14 /* HermesMCPAppBackendTests.swift in Sources */,
 				5BD848A6D8A340CB83F10772 /* MCPAppDocumentTests.swift in Sources */,
 				FD6887A5B7CABFF85B74F360 /* ScreenSessionTests.swift in Sources */,
 				3C47C99D373EDF30CDEAAED1 /* RFBDecoderTests.swift in Sources */,

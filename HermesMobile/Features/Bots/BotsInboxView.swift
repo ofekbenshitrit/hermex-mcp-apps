@@ -375,6 +375,7 @@ import SwiftUI
     @ViewBuilder private func chat(_ profile: BotProfile, _ connection: BotConnection) -> some View {
         if let chat = inbox.selection.chat(server: server, connection: connection) {
             ChatView(hermesSession: chat, continuity: inbox.selection.chatContinuity)
+            .mcpAppHermesBackend(connection: connection, server: server)
             .modifier(HermesUpdateSignInModifier { inbox.noteRejectedSignIn(connection); inbox.selection.profile = nil; updateSignIn() })
             .id([profile.id, connection.id.uuidString, inbox.selection.conversation ?? ""])
             .onAppear { inbox.markSeen(profile); UsageReports.shared.record(.bots) }

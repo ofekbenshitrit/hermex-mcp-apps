@@ -1185,6 +1185,7 @@ struct ChatView: View {
             }
             .navigationDestination(item: $pushedHermesSession) { chat in
                 ChatView(hermesSession: chat, onReplace: { pushedHermesSession = $0 }, onOpenSessions: onOpenHermesSessions)
+                    .mcpAppHermesBackend(connection: chat.connection, server: chat.server)
                     .modifier(SessionScreenModifier(chat: chat))
                     .id(chat.id)
             }
