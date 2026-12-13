@@ -13,6 +13,7 @@ extension EnvironmentValues {
 
 struct MCPAppCardList: View {
     let toolCalls: [ToolCall]
+    var rowCount: Int = 0
 
     @Environment(\.mcpAppBackend) private var backend
     @State private var attachments: [MCPAppAttachment] = []
@@ -35,8 +36,8 @@ struct MCPAppCardList: View {
                     MCPAppCardView(backend: resolved, attachment: attachment)
                 }
             }
-            if attachments.isEmpty, !notes.isEmpty {
-                Text(notes.joined(separator: "\n"))
+            if attachments.isEmpty, let line = diagnosticLine {
+                Text(line)
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
@@ -55,6 +56,31 @@ struct MCPAppCardList: View {
         }
     }
 
+    private var diagnosticLine: String? {
+        if !notes.isEmpty {
+            return "mcp apps: rows=\(toolCalls.count) found=0\n" + notes.joined(separator: "\n")
+        }
+        if toolCalls.isEmpty, rowCount > 0 {
+            return "mcp apps: rows=0 drawn=\(rowCount)"
+        }
+        return nil
+    }
+
+    static func toolCalls(
+        groups: [ToolCallGroup],
+        archived: [TranscriptActivity],
+        live: [ToolCall]
+    ) -> [ToolCall] {
+        var calls = groups.flatMap(\.toolCalls)
+        for activity in archived {
+            guard case .tools(let group) = activity else { continue }
+            calls.append(contentsOf: group.toolCalls)
+        }
+        calls.append(contentsOf: live)
+        var seen = Set<String>()
+        return calls.filter { seen.insert($0.id).inserted }
+    }
+
     private static func loadID(backend: (any MCPAppBackend)?, toolCalls: [ToolCall]) -> String {
         let backendID = backend.map { String(UInt(bitPattern: ObjectIdentifier($0))) } ?? "off"
         return backendID + "\u{1f}" + toolCalls.map(\.id).joined(separator: "\u{1f}")
@@ -66,9 +92,9 @@ struct MCPAppCardList: View {
     ) async -> (attachments: [MCPAppAttachment], notes: [String]) {
         var found: [MCPAppAttachment] = []
         var notes: [String] = []
-        for toolCall in toolCalls where looksLikeApp(toolCall) {
+        for toolCall in toolCalls {
             guard let backend else {
-                notes.append("mcp apps: no backend for \(toolCall.name ?? "tool")")
+                notes.append("#\(toolCall.name ?? "tool"): no backend")
                 continue
             }
             if let attachment = await backend.attachment(matching: toolCall) {
@@ -81,21 +107,6 @@ struct MCPAppCardList: View {
             }
         }
         return (found, notes)
-    }
-
-    private static func looksLikeApp(_ toolCall: ToolCall) -> Bool {
-        if let name = toolCall.name?.lowercased(), name.contains("mcp__") {
-            return true
-        }
-        guard let wrapped = toolCall.args?["calls"], case .array(let entries) = wrapped else {
-            return false
-        }
-        return entries.contains { entry in
-            guard case .object(let fields) = entry, case .string(let name) = fields["name"] else {
-                return false
-            }
-            return name.lowercased().hasPrefix("mcp__")
-        }
     }
 }
 

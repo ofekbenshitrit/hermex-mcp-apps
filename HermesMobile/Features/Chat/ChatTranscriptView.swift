@@ -737,7 +737,14 @@ struct ChatTranscriptMessageBlock: View, Equatable {
                     )
                 }
 
-                MCPAppCardList(toolCalls: toolCallGroups.flatMap(\.toolCalls) + liveToolCalls)
+                MCPAppCardList(
+                    toolCalls: MCPAppCardList.toolCalls(
+                        groups: toolCallGroups,
+                        archived: archivedActivity,
+                        live: liveToolCalls
+                    ),
+                    rowCount: toolCallGroups.count + archivedActivity.count + liveToolCalls.count
+                )
 
                 if showsActivity {
                     Group {
