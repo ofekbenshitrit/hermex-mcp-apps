@@ -81,6 +81,23 @@ final class HermesMCPAppBackendTests: XCTestCase {
         XCTAssertEqual(calls, 2)
     }
 
+    func testDiagnosisNamesTheWireCallItSaw() async {
+        let backend = HermesMCPAppBackend(base: URL(string: "https://hermes.example")!) { _ in
+            let body = Data(#"{"tools":[{"server":"map","name":"show-map","resourceUri":"ui://cesium-map/mcp-app.html"}]}"#.utf8)
+            return (body, 200)
+        }
+        let call = ToolCall(
+            name: "Map · show map",
+            preview: nil,
+            args: ["calls": .array([.object(["name": .string("mcp__map__show_map"), "arguments": .object([:])])])],
+            isCompleted: true
+        )
+        let note = await backend.diagnosis(for: call)
+        XCTAssertTrue(note.contains("catalog=1"))
+        XCTAssertTrue(note.contains("calls=mcp__map__show_map"))
+        XCTAssertTrue(note.contains("match=map:show-map"))
+    }
+
     func testReadAndCallUseTheMatchedServer() async throws {
         let backend = HermesMCPAppBackend(base: URL(string: "https://hermes.example")!) { request in
             if request.httpMethod == "GET" {

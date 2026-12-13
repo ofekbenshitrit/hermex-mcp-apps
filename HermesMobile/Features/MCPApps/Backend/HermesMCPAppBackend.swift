@@ -34,6 +34,7 @@ final class HermesMCPAppBackend: MCPAppBackend {
     private let base: URL
     private let transport: @MainActor (URLRequest) async throws -> (Data, Int)
     private var catalog: [HermesMCPAppTool]?
+    private var loading: Task<[HermesMCPAppTool], Never>?
 
     init(base: URL, transport: @escaping @MainActor (URLRequest) async throws -> (Data, Int)) {
         self.base = base
@@ -131,14 +132,30 @@ final class HermesMCPAppBackend: MCPAppBackend {
 
     private func tools() async -> [HermesMCPAppTool] {
         if let catalog, !catalog.isEmpty { return catalog }
+        if let loading { return await loading.value }
+        let task = Task { await loadCatalogSafely() }
+        loading = task
+        let loaded = await task.value
+        loading = nil
+        if !loaded.isEmpty { catalog = loaded }
+        return loaded
+    }
+
+    private func loadCatalogSafely() async -> [HermesMCPAppTool] {
         do {
-            let loaded = try await loadCatalog()
-            if !loaded.isEmpty { catalog = loaded }
-            return loaded
+            return try await loadCatalog()
         } catch {
             HermesConnectionLog.logger.error("mcp apps catalog failed \(HermesConnectionLog.reason(error), privacy: .public)")
             return []
         }
+    }
+
+    func diagnosis(for toolCall: ToolCall) async -> String {
+        let listed = await tools()
+        let calls = Self.bridgeCalls(in: toolCall.args).map(\.name)
+        let callText = calls.isEmpty ? "none" : calls.joined(separator: ",")
+        let matchText = Self.matchedInvocation(toolCall, in: listed).map { "\($0.tool.server):\($0.tool.name)" } ?? "none"
+        return "mcp apps: catalog=\(listed.count) name=\(toolCall.name ?? "nil") calls=\(callText) match=\(matchText)"
     }
 
     private func loadCatalog() async throws -> [HermesMCPAppTool] {
