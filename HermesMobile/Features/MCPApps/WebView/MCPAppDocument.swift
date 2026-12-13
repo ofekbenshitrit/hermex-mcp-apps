@@ -22,6 +22,23 @@ enum MCPAppDocument {
         window.__hermexDeliver = function (json) {
             window.dispatchEvent(new MessageEvent("message", { data: JSON.parse(json), source: window }));
         };
+        var forward = function (level, args) {
+            try {
+                var parts = Array.prototype.map.call(args, function (value) {
+                    if (typeof value === "string") { return value; }
+                    try { return JSON.stringify(value); } catch (e) { return String(value); }
+                });
+                window.postMessage({ jsonrpc: "2.0", method: "host/console", params: { level: level, text: parts.join(" ") } });
+            } catch (e) {}
+        };
+        ["log", "info", "warn", "error"].forEach(function (level) {
+            var original = console[level];
+            if (!original) { return; }
+            console[level] = function () {
+                forward(level, arguments);
+                original.apply(console, arguments);
+            };
+        });
     })();
     """#
 

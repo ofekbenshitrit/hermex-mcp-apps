@@ -141,6 +141,13 @@ struct MCPAppCardView: View {
                 .accessibilityLabel(Text("Expand"))
                 .buttonStyle(.plain)
             }
+            if let lines = session?.consoleLines, !lines.isEmpty {
+                Text(lines.suffix(10).joined(separator: "\n"))
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .sheet(isPresented: $showsFullscreen, onDismiss: {

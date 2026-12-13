@@ -21,6 +21,7 @@ final class MCPAppSession {
     private(set) var contentSecurityPolicy: String?
     private(set) var contentSize: MCPAppContentSize?
     private(set) var displayMode: MCPAppDisplayMode = .inline
+    private(set) var consoleLines: [String] = []
     private var bridge: MCPAppBridge?
     private let backend: any MCPAppBackend
     private let send: (Data) -> Void
@@ -77,6 +78,11 @@ final class MCPAppSession {
                 emit(MCPAppJSONRPC.result(id: id, value: .object([:])))
             case let .resize(width, height):
                 contentSize = MCPAppContentSize(width: width, height: height)
+            case let .console(text):
+                consoleLines.append(text)
+                if consoleLines.count > 40 {
+                    consoleLines.removeFirst(consoleLines.count - 40)
+                }
             }
         }
     }
