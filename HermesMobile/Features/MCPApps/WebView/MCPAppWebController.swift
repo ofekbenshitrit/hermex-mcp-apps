@@ -35,6 +35,34 @@ final class MCPAppWebController: NSObject, WKScriptMessageHandler, WKNavigationD
         await session.load(resourceURI: resourceURI, toolArguments: toolArguments, toolResult: toolResult)
         guard session.state == .ready, let html = session.html, let policy = session.contentSecurityPolicy else { return }
         webView.loadHTMLString(MCPAppDocument.build(html: html, contentSecurityPolicy: policy), baseURL: nil)
+        Task { await self.runProbe() }
+    }
+
+    private static let probeScript = """
+    (function () {
+        var canvas = document.querySelector('#cesiumContainer canvas');
+        var entries = performance.getEntriesByType('resource').map(function (entry) {
+            return entry.name.replace(/\\?.*$/, '') + ' ' + Math.round(entry.duration) + 'ms ' + (entry.transferSize || 0) + 'B';
+        });
+        return JSON.stringify({
+            base: document.baseURI,
+            doc: [document.documentElement.clientWidth, document.documentElement.clientHeight],
+            canvas: canvas ? [canvas.width, canvas.height, canvas.clientWidth, canvas.clientHeight] : null,
+            dpr: window.devicePixelRatio,
+            resources: entries.slice(0, 20)
+        });
+    })()
+    """
+
+    private func runProbe() async {
+        try? await Task.sleep(for: .seconds(6))
+        guard let value = try? await webView.evaluateJavaScript(Self.probeScript),
+              let text = value as? String
+        else {
+            session.appendHostNote("probe failed")
+            return
+        }
+        session.appendHostNote("probe " + text)
     }
 
     func teardown() {

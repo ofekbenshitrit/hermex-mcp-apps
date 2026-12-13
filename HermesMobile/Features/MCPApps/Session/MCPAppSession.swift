@@ -105,6 +105,10 @@ final class MCPAppSession {
         state = .tornDown
     }
 
+    func appendHostNote(_ text: String) {
+        hostNote = hostNote.isEmpty ? text : hostNote + "\n" + text
+    }
+
     private func callTool(id: MCPAppJSONRPCID, name: String, arguments: JSONValue?) async {
         do {
             let result = try await backend.callTool(name: name, arguments: arguments)
