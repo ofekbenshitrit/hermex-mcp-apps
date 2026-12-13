@@ -16,12 +16,13 @@ enum MCPAppSecurityPolicy {
         let base = sanitizedOrigins(csp?.baseUriDomains)
         return [
             "default-src 'none'",
-            directive("script-src", ["'self'", "'unsafe-inline'"] + resource),
+            directive("script-src", ["'self'", "'unsafe-inline'", "'unsafe-eval'", "blob:"] + resource),
             directive("style-src", ["'self'", "'unsafe-inline'"] + resource),
             directive("connect-src", ["'self'"] + connect),
-            directive("img-src", ["'self'", "data:"] + resource),
+            directive("img-src", ["'self'", "data:", "blob:"] + resource),
             directive("font-src", ["'self'"] + resource),
-            directive("media-src", ["'self'", "data:"] + resource),
+            directive("media-src", ["'self'", "data:", "blob:"] + resource),
+            directive("worker-src", ["'self'", "blob:"] + resource),
             directive("frame-src", frame.isEmpty ? ["'none'"] : frame),
             "object-src 'none'",
             directive("base-uri", base.isEmpty ? ["'self'"] : base)

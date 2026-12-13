@@ -32,7 +32,14 @@ final class MCPAppSecurityPolicyTests: XCTestCase {
             resourceDomains: ["https://*.cdn.example.com"]
         ))
 
-        XCTAssertTrue(csp.contains("img-src 'self' data: https://*.cdn.example.com;"))
+        XCTAssertTrue(csp.contains("img-src 'self' data: blob: https://*.cdn.example.com;"))
+    }
+
+    func testCSPAllowsInlineEvaluatedScriptAndBlobWorkers() {
+        let csp = MCPAppSecurityPolicy.contentSecurityPolicy(for: nil)
+
+        XCTAssertTrue(csp.contains("script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:;"))
+        XCTAssertTrue(csp.contains("worker-src 'self' blob:;"))
     }
 
     func testAllowAttributeListsOnlyRequestedPermissions() {
