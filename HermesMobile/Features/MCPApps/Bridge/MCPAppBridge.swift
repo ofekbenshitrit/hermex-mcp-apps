@@ -26,8 +26,8 @@ private struct MCPAppDisplayModeParams: Decodable, Equatable, Sendable {
 }
 
 private struct MCPAppSizeParams: Decodable, Equatable, Sendable {
-    let width: Double
-    let height: Double
+    let width: Double?
+    let height: Double?
 }
 
 struct MCPAppBridge: Sendable {
@@ -146,8 +146,9 @@ struct MCPAppBridge: Sendable {
             return actions
         }
         if method == MCPAppMethod.uiSizeChanged.rawValue, phase == .ready,
-           let size = MCPAppJSONRPC.decodeParams(MCPAppSizeParams.self, from: params) {
-            return [.resize(width: size.width, height: size.height)]
+           let size = MCPAppJSONRPC.decodeParams(MCPAppSizeParams.self, from: params),
+           let height = size.height {
+            return [.resize(width: size.width ?? 0, height: height)]
         }
         return []
     }

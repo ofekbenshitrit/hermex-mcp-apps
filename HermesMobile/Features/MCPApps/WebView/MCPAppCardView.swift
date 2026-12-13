@@ -142,7 +142,7 @@ struct MCPAppCardView: View {
                 .buttonStyle(.plain)
             }
             if let lines = session?.consoleLines, !lines.isEmpty {
-                Text(lines.suffix(10).joined(separator: "\n"))
+                Text(lines.suffix(24).joined(separator: "\n"))
                     .font(.system(size: 9, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)

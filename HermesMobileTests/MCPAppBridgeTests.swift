@@ -34,6 +34,14 @@ final class MCPAppBridgeTests: XCTestCase {
         XCTAssertEqual(bridge.phase, .ready)
     }
 
+    func testHeightOnlySizeChangeStillResizesTheCard() {
+        var bridge = Self.makeBridge()
+        _ = bridge.receive(Self.initializeRequest)
+        _ = bridge.receive(Self.initializedNotification)
+        let actions = bridge.receive(Self.data(#"{"jsonrpc":"2.0","method":"ui/notifications/size-changed","params":{"height":400}}"#))
+        XCTAssertEqual(actions, [.resize(width: 0, height: 400)])
+    }
+
     func testToolCallBeforeInitializedIsRejectedWithoutCallingTheBackend() throws {
         var bridge = Self.makeBridge()
         _ = bridge.receive(Self.initializeRequest)
