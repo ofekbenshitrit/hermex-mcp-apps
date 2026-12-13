@@ -102,7 +102,8 @@ final class MCPAppWebController: NSObject, WKScriptMessageHandler, WKNavigationD
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
-        let isInlineDocument = navigationAction.request.url?.scheme == "about"
+        let url = navigationAction.request.url
+        let isInlineDocument = url?.scheme == "about" || url?.host == Self.documentBaseURL.host
         decisionHandler(isInlineDocument ? .allow : .cancel)
     }
 
