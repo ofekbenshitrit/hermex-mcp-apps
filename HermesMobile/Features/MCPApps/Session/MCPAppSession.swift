@@ -22,6 +22,7 @@ final class MCPAppSession {
     private(set) var contentSize: MCPAppContentSize?
     private(set) var displayMode: MCPAppDisplayMode = .inline
     private(set) var consoleLines: [String] = []
+    private(set) var hostNote: String = ""
     private var bridge: MCPAppBridge?
     private let backend: any MCPAppBackend
     private let send: (Data) -> Void
@@ -48,6 +49,7 @@ final class MCPAppSession {
             }
             html = resource.html
             contentSecurityPolicy = MCPAppSecurityPolicy.contentSecurityPolicy(for: resource.meta.csp)
+            hostNote = "host csp: \(contentSecurityPolicy ?? "")\nhost domains: connect=\(resource.meta.csp?.connectDomains ?? []) resource=\(resource.meta.csp?.resourceDomains ?? [])"
             bridge = MCPAppBridge(configuration: MCPAppBridgeConfiguration(
                 hostInfo: Self.hostInfo,
                 hostCapabilities: .object(["serverTools": .object([:])]),

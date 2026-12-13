@@ -141,8 +141,10 @@ struct MCPAppCardView: View {
                 .accessibilityLabel(Text("Expand"))
                 .buttonStyle(.plain)
             }
-            if let lines = session?.consoleLines, !lines.isEmpty {
-                Text(lines.suffix(24).joined(separator: "\n"))
+            if let session, !session.hostNote.isEmpty || !session.consoleLines.isEmpty {
+                Text([session.hostNote, session.consoleLines.suffix(24).joined(separator: "\n")]
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n"))
                     .font(.system(size: 9, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
