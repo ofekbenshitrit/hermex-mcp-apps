@@ -35,54 +35,9 @@ final class MCPAppWebController: NSObject, WKScriptMessageHandler, WKNavigationD
         await session.load(resourceURI: resourceURI, toolArguments: toolArguments, toolResult: toolResult)
         guard session.state == .ready, let html = session.html, let policy = session.contentSecurityPolicy else { return }
         webView.loadHTMLString(MCPAppDocument.build(html: html, contentSecurityPolicy: policy), baseURL: Self.documentBaseURL)
-        Task { await self.runProbe() }
     }
 
     private static let documentBaseURL = URL(string: "https://mcp-app.invalid/")!
-
-    private static let probeScript = """
-    (function () {
-        var canvas = document.querySelector('#cesiumContainer canvas');
-        var entries = performance.getEntriesByType('resource').map(function (entry) {
-            return entry.name.replace(/\\?.*$/, '') + ' ' + Math.round(entry.duration) + 'ms ' + (entry.transferSize || 0) + 'B';
-        });
-        var pixels = null;
-        if (canvas) {
-            try {
-                var off = document.createElement('canvas');
-                off.width = 8;
-                off.height = 8;
-                var ctx = off.getContext('2d');
-                ctx.drawImage(canvas, 0, 0, 8, 8);
-                var data = ctx.getImageData(0, 0, 8, 8).data;
-                var middle = (3 * 8 + 3) * 4;
-                pixels = [data[middle], data[middle + 1], data[middle + 2]];
-            } catch (e) {
-                pixels = String(e);
-            }
-        }
-        return JSON.stringify({
-            base: document.baseURI,
-            doc: [document.documentElement.clientWidth, document.documentElement.clientHeight],
-            canvas: canvas ? [canvas.width, canvas.height, canvas.clientWidth, canvas.clientHeight] : null,
-            dpr: window.devicePixelRatio,
-            pixels: pixels,
-            total: performance.getEntriesByType('resource').length,
-            resources: entries.slice(0, 20)
-        });
-    })()
-    """
-
-    private func runProbe() async {
-        try? await Task.sleep(for: .seconds(6))
-        guard let value = try? await webView.evaluateJavaScript(Self.probeScript),
-              let text = value as? String
-        else {
-            session.appendHostNote("probe failed")
-            return
-        }
-        session.appendHostNote("probe " + text)
-    }
 
     func teardown() {
         session.teardown()

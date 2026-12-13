@@ -150,14 +150,6 @@ final class HermesMCPAppBackend: MCPAppBackend {
         }
     }
 
-    func diagnosis(for toolCall: ToolCall) async -> String {
-        let listed = await tools()
-        let calls = Self.bridgeCalls(in: toolCall.args).map(\.name)
-        let callText = calls.isEmpty ? "none" : calls.joined(separator: ",")
-        let matchText = Self.matchedInvocation(toolCall, in: listed).map { "\($0.tool.server):\($0.tool.name)" } ?? "none"
-        return "mcp apps: catalog=\(listed.count) name=\(toolCall.name ?? "nil") calls=\(callText) match=\(matchText)"
-    }
-
     private func loadCatalog() async throws -> [HermesMCPAppTool] {
         let outgoing = request("GET", ["apps"])
         HermesConnectionLog.logger.notice("mcp apps GET \(outgoing.url?.host ?? "", privacy: .public) \(outgoing.url?.path ?? "", privacy: .public)")

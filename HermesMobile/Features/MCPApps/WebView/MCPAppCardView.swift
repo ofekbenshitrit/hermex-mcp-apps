@@ -13,11 +13,9 @@ extension EnvironmentValues {
 
 struct MCPAppCardList: View {
     let toolCalls: [ToolCall]
-    var rowCount: Int = 0
 
     @Environment(\.mcpAppBackend) private var backend
     @State private var attachments: [MCPAppAttachment] = []
-    @State private var notes: [String] = []
     @State private var didResolve = false
 
     private var resolvedBackend: (any MCPAppBackend)? {
@@ -36,34 +34,15 @@ struct MCPAppCardList: View {
                     MCPAppCardView(backend: resolved, attachment: attachment)
                 }
             }
-            if attachments.isEmpty, let line = diagnosticLine {
-                Text(line)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
         }
         .task(id: Self.loadID(backend: resolved, toolCalls: toolCalls)) {
             didResolve = false
             if resolved == nil {
                 HermesConnectionLog.logger.error("mcp apps card list missing backend")
             }
-            let outcome = await Self.resolve(toolCalls, backend: resolved)
-            attachments = outcome.attachments
-            notes = outcome.notes
+            attachments = await Self.resolve(toolCalls, backend: resolved)
             didResolve = true
         }
-    }
-
-    private var diagnosticLine: String? {
-        if !notes.isEmpty {
-            return "mcp apps: rows=\(toolCalls.count) found=0\n" + notes.joined(separator: "\n")
-        }
-        if toolCalls.isEmpty, rowCount > 0 {
-            return "mcp apps: rows=0 drawn=\(rowCount)"
-        }
-        return nil
     }
 
     static func toolCalls(
@@ -89,24 +68,15 @@ struct MCPAppCardList: View {
     private static func resolve(
         _ toolCalls: [ToolCall],
         backend: (any MCPAppBackend)?
-    ) async -> (attachments: [MCPAppAttachment], notes: [String]) {
+    ) async -> [MCPAppAttachment] {
+        guard let backend else { return [] }
         var found: [MCPAppAttachment] = []
-        var notes: [String] = []
         for toolCall in toolCalls {
-            guard let backend else {
-                notes.append("#\(toolCall.name ?? "tool"): no backend")
-                continue
-            }
             if let attachment = await backend.attachment(matching: toolCall) {
                 found.append(attachment)
-                continue
-            }
-            let note = await backend.diagnosis(for: toolCall)
-            if !note.isEmpty {
-                notes.append(note)
             }
         }
-        return (found, notes)
+        return found
     }
 }
 
@@ -140,15 +110,6 @@ struct MCPAppCardView: View {
                 }
                 .accessibilityLabel(Text("Expand"))
                 .buttonStyle(.plain)
-            }
-            if let session, !session.hostNote.isEmpty || !session.consoleLines.isEmpty {
-                Text([session.hostNote, session.consoleLines.suffix(24).joined(separator: "\n")]
-                    .filter { !$0.isEmpty }
-                    .joined(separator: "\n"))
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

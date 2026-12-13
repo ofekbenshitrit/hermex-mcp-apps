@@ -21,8 +21,6 @@ final class MCPAppSession {
     private(set) var contentSecurityPolicy: String?
     private(set) var contentSize: MCPAppContentSize?
     private(set) var displayMode: MCPAppDisplayMode = .inline
-    private(set) var consoleLines: [String] = []
-    private(set) var hostNote: String = ""
     private var bridge: MCPAppBridge?
     private let backend: any MCPAppBackend
     private let send: (Data) -> Void
@@ -49,7 +47,6 @@ final class MCPAppSession {
             }
             html = resource.html
             contentSecurityPolicy = MCPAppSecurityPolicy.contentSecurityPolicy(for: resource.meta.csp)
-            hostNote = "host csp: \(contentSecurityPolicy ?? "")\nhost domains: connect=\(resource.meta.csp?.connectDomains ?? []) resource=\(resource.meta.csp?.resourceDomains ?? [])"
             bridge = MCPAppBridge(configuration: MCPAppBridgeConfiguration(
                 hostInfo: Self.hostInfo,
                 hostCapabilities: .object(["serverTools": .object([:])]),
@@ -80,11 +77,6 @@ final class MCPAppSession {
                 emit(MCPAppJSONRPC.result(id: id, value: .object([:])))
             case let .resize(width, height):
                 contentSize = MCPAppContentSize(width: width, height: height)
-            case let .console(text):
-                consoleLines.append(text)
-                if consoleLines.count > 40 {
-                    consoleLines.removeFirst(consoleLines.count - 40)
-                }
             }
         }
     }
@@ -103,10 +95,6 @@ final class MCPAppSession {
         bridge?.teardown()
         bridge = nil
         state = .tornDown
-    }
-
-    func appendHostNote(_ text: String) {
-        hostNote = hostNote.isEmpty ? text : hostNote + "\n" + text
     }
 
     private func callTool(id: MCPAppJSONRPCID, name: String, arguments: JSONValue?) async {

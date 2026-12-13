@@ -5,7 +5,6 @@ enum MCPAppBridgeAction: Equatable, Sendable {
     case callTool(id: MCPAppJSONRPCID, name: String, arguments: JSONValue?)
     case openLink(id: MCPAppJSONRPCID, url: URL)
     case resize(width: Double, height: Double)
-    case console(String)
 }
 
 struct MCPAppBridgeConfiguration: Equatable, Sendable {
@@ -39,7 +38,6 @@ struct MCPAppBridge: Sendable {
     }
 
     static let supportedDisplayModes: Set<MCPAppDisplayMode> = [.inline, .fullscreen]
-    static let consoleMethod = "host/console"
 
     private(set) var phase: Phase = .awaitingInitialize
     private(set) var displayMode: MCPAppDisplayMode = .inline
@@ -127,11 +125,6 @@ struct MCPAppBridge: Sendable {
     }
 
     private mutating func handleNotification(method: String, params: JSONValue?) -> [MCPAppBridgeAction] {
-        if method == MCPAppBridge.consoleMethod,
-           case .object(let fields)? = params,
-           case .string(let text)? = fields["text"] {
-            return [.console(text)]
-        }
         if method == MCPAppMethod.uiInitialized.rawValue, phase == .awaitingInitialized {
             phase = .ready
             var actions: [MCPAppBridgeAction] = [
