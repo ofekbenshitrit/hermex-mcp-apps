@@ -4,7 +4,7 @@ import UIKit
 struct AppIconSettingsSection: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var selectedAppIcon = AppIconChoice.system
+    @State private var selectedAppIcon = AppIconChoice.kuro
     @State private var updatingAppIcon: AppIconChoice?
     @State private var appIconErrorMessage: String?
     @State private var isAppIconPickerExpanded = false
@@ -167,7 +167,7 @@ private struct AppIconChoicePreview: View {
                 name: colorScheme == .dark ? "AppIconDarkPreview" : "AppIconLightPreview",
                 size: 44
             )
-        case .light, .dark, .disco, .monochromeLight, .monochromeDark, .gradientLight, .gradientDark:
+        case .kuro, .light, .dark, .disco, .monochromeLight, .monochromeDark, .gradientLight, .gradientDark:
             if let previewImageName = icon.previewImageName {
                 AppIconPreviewImage(name: previewImageName, size: 44)
             }

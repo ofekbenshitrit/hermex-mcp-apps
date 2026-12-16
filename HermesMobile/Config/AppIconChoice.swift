@@ -4,6 +4,7 @@ import UIKit
 #endif
 
 enum AppIconChoice: String, CaseIterable, Identifiable {
+    case kuro
     case system
     case light
     case dark
@@ -13,6 +14,7 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
     case gradientLight
     case gradientDark
 
+    static let systemAlternateIconName = "AppIconSystem"
     static let lightAlternateIconName = "AppIconLight"
     static let darkAlternateIconName = "AppIconDark"
     static let discoAlternateIconName = "AppIconDisco"
@@ -25,6 +27,8 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .kuro:
+            String(localized: "Kuro")
         case .system:
             String(localized: "System")
         case .light:
@@ -46,8 +50,10 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
 
     var alternateIconName: String? {
         switch self {
-        case .system:
+        case .kuro:
             nil
+        case .system:
+            Self.systemAlternateIconName
         case .light:
             Self.lightAlternateIconName
         case .dark:
@@ -67,6 +73,8 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
 
     var previewImageName: String? {
         switch self {
+        case .kuro:
+            "AppIconKuroPreview"
         case .system:
             nil
         case .light:
@@ -88,6 +96,8 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
 
     static func resolved(from alternateIconName: String?) -> AppIconChoice {
         switch alternateIconName {
+        case Self.systemAlternateIconName:
+            .system
         case Self.lightAlternateIconName:
             .light
         case Self.darkAlternateIconName:
@@ -103,7 +113,7 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
         case Self.gradientDarkAlternateIconName:
             .gradientDark
         default:
-            .system
+            .kuro
         }
     }
 

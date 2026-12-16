@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		A15740000000000000000002 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A15740000000000000000001 /* AppIcon.icon */; };
+		A15740000000000000000004 /* AppIconSystem.icon in Resources */ = {isa = PBXBuildFile; fileRef = A15740000000000000000003 /* AppIconSystem.icon */; };
 		D14090000000000000000014 /* ProviderLimitsWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = D14090000000000000000003 /* ProviderLimitsWidget.swift */; };
 		D17540000000000000000002 /* NewChatControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = D17540000000000000000001 /* NewChatControls.swift */; };
 		D14090000000000000000011 /* ProviderLimitsSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = D14090000000000000000001 /* ProviderLimitsSnapshot.swift */; };
@@ -811,6 +812,7 @@
 
 /* Begin PBXFileReference section */
 		A15740000000000000000001 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		A15740000000000000000003 /* AppIconSystem.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIconSystem.icon; sourceTree = "<group>"; };
 		D14090000000000000000003 /* ProviderLimitsWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderLimitsWidget.swift; sourceTree = "<group>"; };
 		D17540000000000000000001 /* NewChatControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewChatControls.swift; sourceTree = "<group>"; };
 		D14090000000000000000001 /* ProviderLimitsSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderLimitsSnapshot.swift; sourceTree = "<group>"; };
@@ -1703,6 +1705,7 @@
 			isa = PBXGroup;
 			children = (
 				A15740000000000000000001 /* AppIcon.icon */,
+				A15740000000000000000003 /* AppIconSystem.icon */,
 				1A2B3C4D5E6F700000000014 /* Assets.xcassets */,
 				C040F000000000000000004 /* ProviderLogos.bundle */,
 				10CA110C0DE000000000B002 /* Localizable.xcstrings */,
@@ -2840,6 +2843,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A15740000000000000000002 /* AppIcon.icon in Resources */,
+				A15740000000000000000004 /* AppIconSystem.icon in Resources */,
 				1A2B3C4D5E6F700000000003 /* Assets.xcassets in Resources */,
 				C040F000000000000000003 /* ProviderLogos.bundle in Resources */,
 				10CA110C0DE000000000B001 /* Localizable.xcstrings in Resources */,
@@ -3675,7 +3679,7 @@
 			baseConfigurationReference = 351C0F1600000000000000A1 /* Shared.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
-				APP_DISPLAY_NAME = Hermex;
+				APP_DISPLAY_NAME = Kuro;
 				APP_URL_SCHEME_SUFFIX = "";
 				APS_ENVIRONMENT = development;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -3743,7 +3747,7 @@
 			baseConfigurationReference = 351C0F1600000000000000A1 /* Shared.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
-				APP_DISPLAY_NAME = Hermex;
+				APP_DISPLAY_NAME = Kuro;
 				APP_URL_SCHEME_SUFFIX = "";
 				APS_ENVIRONMENT = production;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -3802,7 +3806,7 @@
 		1A2B3C4D5E6F700000000082 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconLight AppIconDark AppIconDisco AppIconMonochromeLight AppIconMonochromeDark AppIconGradientLight AppIconGradientDark";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconSystem AppIconLight AppIconDark AppIconDisco AppIconMonochromeLight AppIconMonochromeDark AppIconGradientLight AppIconGradientDark";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = HermesMobile/Resources/HermesMobile.entitlements;
@@ -3831,7 +3835,7 @@
 		1A2B3C4D5E6F700000000083 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconLight AppIconDark AppIconDisco AppIconMonochromeLight AppIconMonochromeDark AppIconGradientLight AppIconGradientDark";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconSystem AppIconLight AppIconDark AppIconDisco AppIconMonochromeLight AppIconMonochromeDark AppIconGradientLight AppIconGradientDark";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = HermesMobile/Resources/HermesMobile.entitlements;
