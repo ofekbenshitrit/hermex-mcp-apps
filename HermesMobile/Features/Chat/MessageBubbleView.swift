@@ -85,6 +85,7 @@ struct MessageBubbleView: View {
         } else if textOnly {
             MarkdownRenderer(content: message.content ?? "")
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.layoutDirection, messageTextLayoutDirection)
         } else {
             assistantMessageRow
         }
@@ -171,6 +172,7 @@ struct MessageBubbleView: View {
                     .responseSelectableText(message.steerText)
                     .font(AppFont.callout())
                     .textSelection(.enabled)
+                    .environment(\.layoutDirection, textLayoutDirection(for: message.steerText))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(
@@ -251,6 +253,7 @@ struct MessageBubbleView: View {
             linkPreview(linkPreviewURL)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.layoutDirection, messageTextLayoutDirection)
     }
 
     @ViewBuilder
@@ -345,6 +348,7 @@ struct MessageBubbleView: View {
 
             MarkdownRenderer(content: messageText, isStreaming: isStreaming)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.layoutDirection, messageTextLayoutDirection)
                 .environment(\.markdownTableEdgeFadeColor, nil)
         }
         .padding(.horizontal, 12)
@@ -404,6 +408,7 @@ struct MessageBubbleView: View {
         }
         .padding(.horizontal, Self.userBubbleHorizontalPadding)
         .padding(.vertical, 10)
+        .environment(\.layoutDirection, messageTextLayoutDirection)
         .background(userBubbleBackground, in: userBubbleShape)
         .foregroundStyle(userBubbleForeground)
         .overlay(
@@ -442,7 +447,7 @@ struct MessageBubbleView: View {
         ComposerChipTextStyle(
             colorScheme: colorScheme,
             contrast: colorSchemeContrast,
-            layoutDirection: layoutDirection,
+            layoutDirection: messageTextLayoutDirection,
             dynamicTypeSize: dynamicTypeSize,
             displayScale: displayScale,
             appearance: appearance
@@ -629,6 +634,14 @@ struct MessageBubbleView: View {
         }
 
         return content
+    }
+
+    private var messageTextLayoutDirection: LayoutDirection {
+        textLayoutDirection(for: messageText)
+    }
+
+    private func textLayoutDirection(for text: String) -> LayoutDirection {
+        ChatTranscriptDisplaySettings.messageLayoutDirection(text: text, inherited: layoutDirection)
     }
 
     private var userBubbleText: String {

@@ -321,6 +321,49 @@ enum ChatTranscriptDisplaySettings {
         rtlEnabled ? .rightToLeft : .leftToRight
     }
 
+    static func messageLayoutDirection(text: String, inherited: LayoutDirection) -> LayoutDirection {
+        isRightToLeftMessageText(text) ? .rightToLeft : inherited
+    }
+
+    static func isRightToLeftMessageText(_ text: String) -> Bool {
+        var rightToLeftLetters = 0
+        var leftToRightLetters = 0
+        var isInCode = false
+        scanning: for word in text.split(whereSeparator: \.isWhitespace) {
+            guard !word.contains("://") else { continue }
+            for character in word {
+                if character == "`" {
+                    isInCode.toggle()
+                    continue
+                }
+                guard !isInCode else { continue }
+                if character.unicodeScalars.contains(where: { isRightToLeftScalar($0.value) }) {
+                    rightToLeftLetters += 1
+                } else if character.isLetter {
+                    leftToRightLetters += 1
+                }
+                if rightToLeftLetters + leftToRightLetters >= messageDirectionScannedLetterLimit {
+                    break scanning
+                }
+            }
+        }
+        guard rightToLeftLetters > 0 else { return false }
+        let share = Double(rightToLeftLetters) / Double(rightToLeftLetters + leftToRightLetters)
+        return share >= messageDirectionRightToLeftShareFloor
+    }
+
+    private static let messageDirectionRightToLeftShareFloor = 0.2
+    private static let messageDirectionScannedLetterLimit = 2_000
+
+    private static func isRightToLeftScalar(_ value: UInt32) -> Bool {
+        switch value {
+        case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF:
+            return true
+        default:
+            return false
+        }
+    }
+
     static func isRightToLeftLanguage(
         preferredLanguages: [String] = Locale.preferredLanguages
     ) -> Bool {

@@ -84,6 +84,50 @@ final class ChatLayoutDirectionSettingsTests: XCTestCase {
             )
         }
     }
+
+    func testMessageDirectionFollowsTheMessageNotTheAppLanguage() {
+        XCTAssertEqual(
+            ChatTranscriptDisplaySettings.messageLayoutDirection(
+                text: "מה קורה? אפשר לעזור לי עם הסקריפט",
+                inherited: .leftToRight
+            ),
+            .rightToLeft
+        )
+        XCTAssertEqual(
+            ChatTranscriptDisplaySettings.messageLayoutDirection(
+                text: "Please run the deploy script and report the output",
+                inherited: .leftToRight
+            ),
+            .leftToRight
+        )
+        XCTAssertEqual(
+            ChatTranscriptDisplaySettings.messageLayoutDirection(
+                text: "Please run the deploy script",
+                inherited: .rightToLeft
+            ),
+            .rightToLeft
+        )
+    }
+
+    func testMessageDirectionIgnoresCodeSpansAndURLs() {
+        XCTAssertTrue(
+            ChatTranscriptDisplaySettings.isRightToLeftMessageText(
+                "הנה הסקריפט:\n\n```swift\nlet message = \"hello there\"\nprint(message)\n```\n\nתגיד לי אם זה עובד"
+            )
+        )
+        XCTAssertTrue(
+            ChatTranscriptDisplaySettings.isRightToLeftMessageText(
+                "תראה https://example.com/a/long/path/with/many/letters/in/it"
+            )
+        )
+        XCTAssertFalse(
+            ChatTranscriptDisplaySettings.isRightToLeftMessageText(
+                "Run the deploy script, this one is critical, שלום"
+            )
+        )
+        XCTAssertFalse(ChatTranscriptDisplaySettings.isRightToLeftMessageText("https://example.com/only/a/url"))
+        XCTAssertFalse(ChatTranscriptDisplaySettings.isRightToLeftMessageText(""))
+    }
 }
 
 final class CodeBlockWrappingSettingsTests: XCTestCase {
