@@ -5,6 +5,7 @@ struct InsightsView: View {
     private let profile: String?
 
     @State private var viewModel: InsightsViewModel
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     init(server: URL, onAPIError: @escaping (Error) -> Void) {
         self.init(client: APIClient(baseURL: server), onAPIError: onAPIError)
@@ -19,7 +20,7 @@ struct InsightsView: View {
 
     var body: some View {
         content
-            .modifier(UsageTitle(profile: profile))
+            .modifier(UsageTitle(profile: profile.map(HermesProfileName.display)))
             .onAppear { UsageReports.shared.record(.insights) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -81,13 +82,24 @@ struct InsightsView: View {
         }
     }
 
+    @ViewBuilder
     private var windowPicker: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            windowOptions.pickerStyle(.menu)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                windowOptions.pickerStyle(.segmented)
+                windowOptions.pickerStyle(.menu)
+            }
+        }
+    }
+
+    private var windowOptions: some View {
         Picker("Window", selection: $viewModel.selectedTimeframe) {
             ForEach(viewModel.timeframes) { timeframe in
                 Text(timeframe.title).tag(timeframe)
             }
         }
-        .pickerStyle(.segmented)
     }
 
     private var loadedContent: some View {
@@ -141,6 +153,7 @@ struct InsightsView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+            .frame(maxWidth: AdaptiveReadableContentWidth.secondaryDestination)
         }
         .refreshable {
             await refresh()

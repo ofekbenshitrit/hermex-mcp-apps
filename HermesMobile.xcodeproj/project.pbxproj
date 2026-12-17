@@ -75,6 +75,7 @@
 		B5A1000000000000000000A0 /* ServerRegistryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5A1000000000000000000A1 /* ServerRegistryTests.swift */; };
 		1C4F07CFB23F412182D463BE /* MoveToHermesCommitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 399F08B786CE4AD292F2CA5B /* MoveToHermesCommitTests.swift */; };
 		C0DE512E0000000000000202 /* InsightsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE512E0000000000000201 /* InsightsModels.swift */; };
+		BEF2D92C50F8A34C5CD199B2 /* EditReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEF2D92C50F8A34C5CD199B1 /* EditReview.swift */; };
 		C0DE512E0000000000000204 /* SectionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE512E0000000000000203 /* SectionCard.swift */; };
 		C08650000000000000000002 /* ActionToast.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08650000000000000000001 /* ActionToast.swift */; };
 		C13730000000000000000002 /* DelayedStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = C13730000000000000000001 /* DelayedStatus.swift */; };
@@ -206,6 +207,8 @@
 		C05100000000000000000001 /* ChatTranscriptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05100000000000000000011 /* ChatTranscriptView.swift */; };
 		C05100000000000000000002 /* ChatMessageActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05100000000000000000012 /* ChatMessageActions.swift */; };
 		C05100000000000000000003 /* ChatGoalControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05100000000000000000013 /* ChatGoalControls.swift */; };
+		AE0251FC0116000000000000 /* ChatFind.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE0251FC0116000000000010 /* ChatFind.swift */; };
+		AE0251FC0116000000000001 /* ChatFindResults.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE0251FC0116000000000011 /* ChatFindResults.swift */; };
 		C05100000000000000000004 /* ChatTranscriptSupportingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05100000000000000000014 /* ChatTranscriptSupportingViews.swift */; };
 		1A2B3C4D5E6F7000000000D0 /* SessionRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A2B3C4D5E6F7000000000D2 /* SessionRowView.swift */; };
 		B23000000000000000000001 /* SessionSearchExcerpt.swift in Sources */ = {isa = PBXBuildFile; fileRef = B23000000000000000000002 /* SessionSearchExcerpt.swift */; };
@@ -276,6 +279,8 @@
 		1F18000000000000000000B2 /* TranscriptMediaImageLightbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F18000000000000000000A2 /* TranscriptMediaImageLightbox.swift */; };
 		1F18000000000000000000B1 /* ImageLightboxView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F18000000000000000000A1 /* ImageLightboxView.swift */; };
 		141200000000000000000B01 /* ImageLightboxPager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 141200000000000000000A01 /* ImageLightboxPager.swift */; };
+		589E18DE47874AEFA0581A85 /* ChatOutputs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3792DD39647341F18409E42C /* ChatOutputs.swift */; };
+		F8B44214DAAE47F8901D0886 /* ChatOutputsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 116F321618974A8B93D4DA08 /* ChatOutputsView.swift */; };
 		C0DE34000000000000000008 /* TranscriptMediaPreviewViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE34000000000000000007 /* TranscriptMediaPreviewViewModel.swift */; };
 		C0DE34000000000000000009 /* TranscriptMediaDataLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE3400000000000000000A /* TranscriptMediaDataLoader.swift */; };
 		C0DE3400000000000000000D /* TranscriptMediaExportSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE3400000000000000000E /* TranscriptMediaExportSupport.swift */; };
@@ -316,6 +321,7 @@
 		D0M1C0000000000000000009 /* MarkdownMathLayoutCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0M1C000000000000000000A /* MarkdownMathLayoutCacheTests.swift */; };
 		C0DE34000000000000000003 /* TranscriptMediaParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE34000000000000000004 /* TranscriptMediaParserTests.swift */; };
 		C0DE86700000000000000003 /* TranscriptImageCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE86700000000000000004 /* TranscriptImageCacheTests.swift */; };
+		DF618BE221334AE9A198BD37 /* ChatOutputsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20254240E4714E5AA1427490 /* ChatOutputsTests.swift */; };
 		C0DE3400000000000000000B /* TranscriptMediaPreviewViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE3400000000000000000C /* TranscriptMediaPreviewViewModelTests.swift */; };
 		C0DE12000000000000000003 /* TranscriptLinkPreviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE12000000000000000004 /* TranscriptLinkPreviewTests.swift */; };
 		1A2B3C4D5E6F7000000000DC /* SSEClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A2B3C4D5E6F7000000000DD /* SSEClientTests.swift */; };
@@ -332,6 +338,7 @@
 		C0AA05000000000000000B01 /* ChatMessageMeta.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA05000000000000000F01 /* ChatMessageMeta.swift */; };
 		C0AA0208000000000000B001 /* ChatMessageContextMenuView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA0208000000000000F001 /* ChatMessageContextMenuView.swift */; };
 		C0AA02000000000000000B01 /* ToolCallSummaryFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA02000000000000000F01 /* ToolCallSummaryFormatter.swift */; };
+		335938D4EE85D9D8E434F347 /* ToolCallImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFAB8314DE64A6B947734A1B /* ToolCallImage.swift */; };
 		C0AA13760000000000000B01 /* ToolCallGroupSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA13760000000000000F01 /* ToolCallGroupSummary.swift */; };
 		C12800000000000000000003 /* ChatTimelineAccessorySurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12800000000000000000004 /* ChatTimelineAccessorySurface.swift */; };
 		C12900000000000000000001 /* ChatActiveRunStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12900000000000000000002 /* ChatActiveRunStatusView.swift */; };
@@ -444,6 +451,7 @@
 		1D1FF0000000000000000B36 /* SourceFileViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D1FF0000000000000000F36 /* SourceFileViewModelTests.swift */; };
 		C03120000000000000B008 /* TurnFileChangeAggregatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C03120000000000000F008 /* TurnFileChangeAggregatorTests.swift */; };
 		C0AA02000000000000000B03 /* ToolCallSummaryFormatterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA02000000000000000F03 /* ToolCallSummaryFormatterTests.swift */; };
+		1F34ACB698972D916EFE78A8 /* ToolCallImageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 942350A61A834D45EEDBA017 /* ToolCallImageTests.swift */; };
 		C0AA13760000000000000B02 /* ToolCallGroupSummaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA13760000000000000F02 /* ToolCallGroupSummaryTests.swift */; };
 		C0AA13780000000000000B02 /* ClarifyResultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0AA13780000000000000F02 /* ClarifyResultTests.swift */; };
 		C08640000000000000000003 /* ToolCallDiffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08640000000000000000004 /* ToolCallDiffTests.swift */; };
@@ -614,6 +622,7 @@
 		10FE23BFDDEDB030826B9CD2 /* BotScreenCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D9EC5B8C3594AF5C70C49F /* BotScreenCard.swift */; };
 		C8780A000000000000000003 /* HermesTurnOutcomeRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8780A000000000000000004 /* HermesTurnOutcomeRow.swift */; };
 		E1139000000000000000A001 /* HermesChatActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1139000000000000000A002 /* HermesChatActivity.swift */; };
+		E1740000000000000000B001 /* HermesReplySpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1740000000000000000B002 /* HermesReplySpeech.swift */; };
 		E1139000000000000000A003 /* HermesPlanViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1139000000000000000A004 /* HermesPlanViews.swift */; };
 		E1141000000000000000A001 /* HermesRequestCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1141000000000000000A002 /* HermesRequestCards.swift */; };
 		A4750000000000000000B0A1 /* BotPendingRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4750000000000000000B0A2 /* BotPendingRequest.swift */; };
@@ -630,8 +639,11 @@
 		E1756000000000000000A001 /* HermesChangeFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1756000000000000000A002 /* HermesChangeFeed.swift */; };
 		C8780A000000000000000001 /* HermesTurnOutcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8780A000000000000000002 /* HermesTurnOutcome.swift */; };
 		C8230A000000000000000003 /* HermesREST.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8230A000000000000000004 /* HermesREST.swift */; };
+		E1740000000000000000A003 /* HermesSpeechStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1740000000000000000A004 /* HermesSpeechStream.swift */; };
 		E1043000000000000000A001 /* HermesKanbanClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1043000000000000000A002 /* HermesKanbanClient.swift */; };
 		E1069000000000000000A001 /* HermesSkillsClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1069000000000000000A002 /* HermesSkillsClient.swift */; };
+		F1917000000000000000B001 /* HermesMediaFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1917000000000000000C001 /* HermesMediaFile.swift */; };
+		F1917000000000000000B002 /* HermesFileDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1917000000000000000C002 /* HermesFileDownload.swift */; };
 		E1112000000000000000A001 /* HermesWorkspaceFileClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1112000000000000000A002 /* HermesWorkspaceFileClient.swift */; };
 		E1114000000000000000A001 /* HermesGitClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1114000000000000000A002 /* HermesGitClient.swift */; };
 		E1075000000000000000A001 /* HermesUpdateClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1075000000000000000A002 /* HermesUpdateClient.swift */; };
@@ -677,6 +689,7 @@
 		E1756000000000000000A003 /* HermesChangeFeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1756000000000000000A004 /* HermesChangeFeedTests.swift */; };
 		E1043000000000000000A003 /* HermesKanbanClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1043000000000000000A004 /* HermesKanbanClientTests.swift */; };
 		E1069000000000000000A003 /* HermesSkillsClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1069000000000000000A004 /* HermesSkillsClientTests.swift */; };
+		F1917000000000000000B003 /* HermesMediaFileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1917000000000000000C003 /* HermesMediaFileTests.swift */; };
 		E1112000000000000000A003 /* HermesWorkspaceFileClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1112000000000000000A004 /* HermesWorkspaceFileClientTests.swift */; };
 		E1075000000000000000A009 /* HermesUpdateClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1075000000000000000A00A /* HermesUpdateClientTests.swift */; };
 		E1075000000000000000A007 /* HermesUpdateMachineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1075000000000000000A008 /* HermesUpdateMachineTests.swift */; };
@@ -994,6 +1007,8 @@
 		C05100000000000000000011 /* ChatTranscriptView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTranscriptView.swift; sourceTree = "<group>"; };
 		C05100000000000000000012 /* ChatMessageActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessageActions.swift; sourceTree = "<group>"; };
 		C05100000000000000000013 /* ChatGoalControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatGoalControls.swift; sourceTree = "<group>"; };
+		AE0251FC0116000000000010 /* ChatFind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatFind.swift; sourceTree = "<group>"; };
+		AE0251FC0116000000000011 /* ChatFindResults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatFindResults.swift; sourceTree = "<group>"; };
 		C05100000000000000000014 /* ChatTranscriptSupportingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTranscriptSupportingViews.swift; sourceTree = "<group>"; };
 		1A2B3C4D5E6F7000000000D2 /* SessionRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRowView.swift; sourceTree = "<group>"; };
 		B23000000000000000000002 /* SessionSearchExcerpt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionSearchExcerpt.swift; sourceTree = "<group>"; };
@@ -1064,6 +1079,8 @@
 		1F18000000000000000000A2 /* TranscriptMediaImageLightbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptMediaImageLightbox.swift; sourceTree = "<group>"; };
 		1F18000000000000000000A1 /* ImageLightboxView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageLightboxView.swift; sourceTree = "<group>"; };
 		141200000000000000000A01 /* ImageLightboxPager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageLightboxPager.swift; sourceTree = "<group>"; };
+		3792DD39647341F18409E42C /* ChatOutputs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatOutputs.swift; sourceTree = "<group>"; };
+		116F321618974A8B93D4DA08 /* ChatOutputsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatOutputsView.swift; sourceTree = "<group>"; };
 		C0DE34000000000000000007 /* TranscriptMediaPreviewViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptMediaPreviewViewModel.swift; sourceTree = "<group>"; };
 		C0DE3400000000000000000A /* TranscriptMediaDataLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptMediaDataLoader.swift; sourceTree = "<group>"; };
 		C0DE3400000000000000000E /* TranscriptMediaExportSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptMediaExportSupport.swift; sourceTree = "<group>"; };
@@ -1104,6 +1121,7 @@
 		D0M1C000000000000000000A /* MarkdownMathLayoutCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownMathLayoutCacheTests.swift; sourceTree = "<group>"; };
 		C0DE34000000000000000004 /* TranscriptMediaParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptMediaParserTests.swift; sourceTree = "<group>"; };
 		C0DE86700000000000000004 /* TranscriptImageCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptImageCacheTests.swift; sourceTree = "<group>"; };
+		20254240E4714E5AA1427490 /* ChatOutputsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatOutputsTests.swift; sourceTree = "<group>"; };
 		C0DE3400000000000000000C /* TranscriptMediaPreviewViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptMediaPreviewViewModelTests.swift; sourceTree = "<group>"; };
 		C0DE12000000000000000004 /* TranscriptLinkPreviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptLinkPreviewTests.swift; sourceTree = "<group>"; };
 		1A2B3C4D5E6F7000000000DD /* SSEClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSEClientTests.swift; sourceTree = "<group>"; };
@@ -1120,6 +1138,7 @@
 		C0AA05000000000000000F01 /* ChatMessageMeta.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessageMeta.swift; sourceTree = "<group>"; };
 		C0AA0208000000000000F001 /* ChatMessageContextMenuView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessageContextMenuView.swift; sourceTree = "<group>"; };
 		C0AA02000000000000000F01 /* ToolCallSummaryFormatter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolCallSummaryFormatter.swift; sourceTree = "<group>"; };
+		EFAB8314DE64A6B947734A1B /* ToolCallImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolCallImage.swift; sourceTree = "<group>"; };
 		C0AA13760000000000000F01 /* ToolCallGroupSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolCallGroupSummary.swift; sourceTree = "<group>"; };
 		C12800000000000000000004 /* ChatTimelineAccessorySurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTimelineAccessorySurface.swift; sourceTree = "<group>"; };
 		C12900000000000000000002 /* ChatActiveRunStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatActiveRunStatusView.swift; sourceTree = "<group>"; };
@@ -1232,6 +1251,7 @@
 		1D1FF0000000000000000F36 /* SourceFileViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceFileViewModelTests.swift; sourceTree = "<group>"; };
 		C03120000000000000F008 /* TurnFileChangeAggregatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnFileChangeAggregatorTests.swift; sourceTree = "<group>"; };
 		C0AA02000000000000000F03 /* ToolCallSummaryFormatterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolCallSummaryFormatterTests.swift; sourceTree = "<group>"; };
+		942350A61A834D45EEDBA017 /* ToolCallImageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolCallImageTests.swift; sourceTree = "<group>"; };
 		C0AA13760000000000000F02 /* ToolCallGroupSummaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolCallGroupSummaryTests.swift; sourceTree = "<group>"; };
 		C0AA13780000000000000F02 /* ClarifyResultTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClarifyResultTests.swift; sourceTree = "<group>"; };
 		C08640000000000000000004 /* ToolCallDiffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolCallDiffTests.swift; sourceTree = "<group>"; };
@@ -1310,6 +1330,7 @@
 		3F91D2A54B9A4F66A2C01015 /* TaskDetailViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskDetailViewModel.swift; sourceTree = "<group>"; };
 		57B5FD09B6B5937573B5F9A4 /* InsightsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InsightsView.swift; sourceTree = "<group>"; };
 		C0DE512E0000000000000201 /* InsightsModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InsightsModels.swift; sourceTree = "<group>"; };
+		BEF2D92C50F8A34C5CD199B1 /* EditReview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EditReview.swift; sourceTree = "<group>"; };
 		C0DE512E0000000000000203 /* SectionCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SectionCard.swift; sourceTree = "<group>"; };
 		C08650000000000000000001 /* ActionToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionToast.swift; sourceTree = "<group>"; };
 		C13730000000000000000001 /* DelayedStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DelayedStatus.swift; sourceTree = "<group>"; };
@@ -1412,6 +1433,7 @@
 		F3D9EC5B8C3594AF5C70C49F /* BotScreenCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Bots/BotScreenCard.swift"; sourceTree = "<group>"; };
 		C8780A000000000000000004 /* HermesTurnOutcomeRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesTurnOutcomeRow.swift; sourceTree = "<group>"; };
 		E1139000000000000000A002 /* HermesChatActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesChatActivity.swift; sourceTree = "<group>"; };
+		E1740000000000000000B002 /* HermesReplySpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesReplySpeech.swift; sourceTree = "<group>"; };
 		E1139000000000000000A004 /* HermesPlanViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesPlanViews.swift; sourceTree = "<group>"; };
 		E1141000000000000000A002 /* HermesRequestCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesRequestCards.swift; sourceTree = "<group>"; };
 		A4750000000000000000B0A2 /* BotPendingRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Bots/BotPendingRequest.swift"; sourceTree = "<group>"; };
@@ -1428,8 +1450,11 @@
 		E1756000000000000000A002 /* HermesChangeFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Hermes/HermesChangeFeed.swift"; sourceTree = "<group>"; };
 		C8780A000000000000000002 /* HermesTurnOutcome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Hermes/HermesTurnOutcome.swift"; sourceTree = "<group>"; };
 		C8230A000000000000000004 /* HermesREST.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Hermes/HermesREST.swift"; sourceTree = "<group>"; };
+		E1740000000000000000A004 /* HermesSpeechStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Hermes/HermesSpeechStream.swift"; sourceTree = "<group>"; };
 		E1043000000000000000A002 /* HermesKanbanClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Hermes/HermesKanbanClient.swift"; sourceTree = "<group>"; };
 		E1069000000000000000A002 /* HermesSkillsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Hermes/HermesSkillsClient.swift"; sourceTree = "<group>"; };
+		F1917000000000000000C001 /* HermesMediaFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Hermes/HermesMediaFile.swift"; sourceTree = "<group>"; };
+		F1917000000000000000C002 /* HermesFileDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Hermes/HermesFileDownload.swift"; sourceTree = "<group>"; };
 		E1112000000000000000A002 /* HermesWorkspaceFileClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Hermes/HermesWorkspaceFileClient.swift"; sourceTree = "<group>"; };
 		E1114000000000000000A002 /* HermesGitClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Hermes/HermesGitClient.swift"; sourceTree = "<group>"; };
 		E1075000000000000000A002 /* HermesUpdateClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Hermes/HermesUpdateClient.swift"; sourceTree = "<group>"; };
@@ -1475,6 +1500,7 @@
 		E1756000000000000000A004 /* HermesChangeFeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesChangeFeedTests.swift; sourceTree = "<group>"; };
 		E1043000000000000000A004 /* HermesKanbanClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesKanbanClientTests.swift; sourceTree = "<group>"; };
 		E1069000000000000000A004 /* HermesSkillsClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesSkillsClientTests.swift; sourceTree = "<group>"; };
+		F1917000000000000000C003 /* HermesMediaFileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesMediaFileTests.swift; sourceTree = "<group>"; };
 		E1112000000000000000A004 /* HermesWorkspaceFileClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesWorkspaceFileClientTests.swift; sourceTree = "<group>"; };
 		E1075000000000000000A00A /* HermesUpdateClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesUpdateClientTests.swift; sourceTree = "<group>"; };
 		E1075000000000000000A008 /* HermesUpdateMachineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesUpdateMachineTests.swift; sourceTree = "<group>"; };
@@ -1753,6 +1779,7 @@
 				E1582000000000000000A008 /* PluginsModelTests.swift */,
 				E1629000000000000000A008 /* ConnectedAppsModelTests.swift */,
 				E1112000000000000000A004 /* HermesWorkspaceFileClientTests.swift */,
+				F1917000000000000000C003 /* HermesMediaFileTests.swift */,
 				E1075000000000000000A00A /* HermesUpdateClientTests.swift */,
 				E1075000000000000000A008 /* HermesUpdateMachineTests.swift */,
 				E1074000000000000000A004 /* HermesInsightsClientTests.swift */,
@@ -1916,6 +1943,7 @@
 				1D1FF0000000000000000F36 /* SourceFileViewModelTests.swift */,
 				C03120000000000000F008 /* TurnFileChangeAggregatorTests.swift */,
 				C0AA02000000000000000F03 /* ToolCallSummaryFormatterTests.swift */,
+				942350A61A834D45EEDBA017 /* ToolCallImageTests.swift */,
 				C0AA13760000000000000F02 /* ToolCallGroupSummaryTests.swift */,
 				C0AA13780000000000000F02 /* ClarifyResultTests.swift */,
 				C08640000000000000000004 /* ToolCallDiffTests.swift */,
@@ -1967,6 +1995,7 @@
 				D0M1C000000000000000000A /* MarkdownMathLayoutCacheTests.swift */,
 				C0DE34000000000000000004 /* TranscriptMediaParserTests.swift */,
 				C0DE86700000000000000004 /* TranscriptImageCacheTests.swift */,
+				20254240E4714E5AA1427490 /* ChatOutputsTests.swift */,
 				C0DE3400000000000000000C /* TranscriptMediaPreviewViewModelTests.swift */,
 				C0DE12000000000000000004 /* TranscriptLinkPreviewTests.swift */,
 				A04500000000000000000018 /* LiveActivityTests.swift */,
@@ -2021,6 +2050,7 @@
 				E1756000000000000000A002 /* HermesChangeFeed.swift */,
 				C8780A000000000000000002 /* HermesTurnOutcome.swift */,
 				C8230A000000000000000004 /* HermesREST.swift */,
+				E1740000000000000000A004 /* HermesSpeechStream.swift */,
 				E1043000000000000000A002 /* HermesKanbanClient.swift */,
 				E1069000000000000000A002 /* HermesSkillsClient.swift */,
 				E1318000000000000000A002 /* HermesEnvironmentClient.swift */,
@@ -2028,6 +2058,8 @@
 				E1582000000000000000A002 /* HermesPluginsClient.swift */,
 				E1582000000000000000A010 /* HermesPluginCatalog.swift */,
 				E1112000000000000000A002 /* HermesWorkspaceFileClient.swift */,
+				F1917000000000000000C002 /* HermesFileDownload.swift */,
+				F1917000000000000000C001 /* HermesMediaFile.swift */,
 				E1114000000000000000A002 /* HermesGitClient.swift */,
 				E1075000000000000000A002 /* HermesUpdateClient.swift */,
 				E1611000000000000000A002 /* HermesProfileServing.swift */,
@@ -2219,6 +2251,7 @@
 				C0FF000000000000000000B2 /* CustomHeadersEditor.swift */,
 				C0366000000000000000002 /* ModelPickerSheet.swift */,
 				C0366000000000000000004 /* ModelPickerConfiguration.swift */,
+				BEF2D92C50F8A34C5CD199B1 /* EditReview.swift */,
 				C0DE512E0000000000000203 /* SectionCard.swift */,
 				C08650000000000000000001 /* ActionToast.swift */,
 				C13730000000000000000001 /* DelayedStatus.swift */,
@@ -2255,6 +2288,8 @@
 				C05100000000000000000011 /* ChatTranscriptView.swift */,
 				C05100000000000000000012 /* ChatMessageActions.swift */,
 				C05100000000000000000013 /* ChatGoalControls.swift */,
+				AE0251FC0116000000000010 /* ChatFind.swift */,
+				AE0251FC0116000000000011 /* ChatFindResults.swift */,
 				C05100000000000000000014 /* ChatTranscriptSupportingViews.swift */,
 				C0CAM000000000000000B002 /* CameraPickerView.swift */,
 				C0MED100000000000000B002 /* CustomAttachmentPicker.swift */,
@@ -2306,6 +2341,7 @@
 				C0AA05000000000000000F01 /* ChatMessageMeta.swift */,
 				C0AA0208000000000000F001 /* ChatMessageContextMenuView.swift */,
 				C0AA02000000000000000F01 /* ToolCallSummaryFormatter.swift */,
+				EFAB8314DE64A6B947734A1B /* ToolCallImage.swift */,
 				C0AA13760000000000000F01 /* ToolCallGroupSummary.swift */,
 				C12800000000000000000004 /* ChatTimelineAccessorySurface.swift */,
 				C12900000000000000000002 /* ChatActiveRunStatusView.swift */,
@@ -2330,6 +2366,8 @@
 				1F18000000000000000000A2 /* TranscriptMediaImageLightbox.swift */,
 				1F18000000000000000000A1 /* ImageLightboxView.swift */,
 				141200000000000000000A01 /* ImageLightboxPager.swift */,
+				3792DD39647341F18409E42C /* ChatOutputs.swift */,
+				116F321618974A8B93D4DA08 /* ChatOutputsView.swift */,
 				C0DE34000000000000000007 /* TranscriptMediaPreviewViewModel.swift */,
 				C0DE3400000000000000000A /* TranscriptMediaDataLoader.swift */,
 				C0DE3400000000000000000E /* TranscriptMediaExportSupport.swift */,
@@ -2349,6 +2387,7 @@
 					E1727000000000000000A002 /* HermesThemeRequest.swift */,
 					E1013000000000000000A002 /* HermesChatSideTasks.swift */,
 					E1139000000000000000A002 /* HermesChatActivity.swift */,
+					E1740000000000000000B002 /* HermesReplySpeech.swift */,
 					E1139000000000000000A004 /* HermesPlanViews.swift */,
 					E1141000000000000000A002 /* HermesRequestCards.swift */,
 					C8780A000000000000000004 /* HermesTurnOutcomeRow.swift */,
@@ -2934,6 +2973,7 @@
 				E1756000000000000000A001 /* HermesChangeFeed.swift in Sources */,
 				C8780A000000000000000001 /* HermesTurnOutcome.swift in Sources */,
 				C8230A000000000000000003 /* HermesREST.swift in Sources */,
+				E1740000000000000000A003 /* HermesSpeechStream.swift in Sources */,
 				E1043000000000000000A001 /* HermesKanbanClient.swift in Sources */,
 				E1069000000000000000A001 /* HermesSkillsClient.swift in Sources */,
 				E1318000000000000000A001 /* HermesEnvironmentClient.swift in Sources */,
@@ -2941,6 +2981,8 @@
 				E1582000000000000000A001 /* HermesPluginsClient.swift in Sources */,
 				E1582000000000000000A009 /* HermesPluginCatalog.swift in Sources */,
 				E1112000000000000000A001 /* HermesWorkspaceFileClient.swift in Sources */,
+				F1917000000000000000B002 /* HermesFileDownload.swift in Sources */,
+				F1917000000000000000B001 /* HermesMediaFile.swift in Sources */,
 				E1114000000000000000A001 /* HermesGitClient.swift in Sources */,
 				E1075000000000000000A001 /* HermesUpdateClient.swift in Sources */,
 				E1611000000000000000A001 /* HermesProfileServing.swift in Sources */,
@@ -3170,6 +3212,8 @@
 					C05100000000000000000001 /* ChatTranscriptView.swift in Sources */,
 					C05100000000000000000002 /* ChatMessageActions.swift in Sources */,
 					C05100000000000000000003 /* ChatGoalControls.swift in Sources */,
+					AE0251FC0116000000000000 /* ChatFind.swift in Sources */,
+					AE0251FC0116000000000001 /* ChatFindResults.swift in Sources */,
 					C05100000000000000000004 /* ChatTranscriptSupportingViews.swift in Sources */,
 					C0CAM000000000000000B001 /* CameraPickerView.swift in Sources */,
 					C0MED100000000000000B001 /* CustomAttachmentPicker.swift in Sources */,
@@ -3212,6 +3256,7 @@
 				C0AA05000000000000000B01 /* ChatMessageMeta.swift in Sources */,
 				C0AA0208000000000000B001 /* ChatMessageContextMenuView.swift in Sources */,
 				C0AA02000000000000000B01 /* ToolCallSummaryFormatter.swift in Sources */,
+				335938D4EE85D9D8E434F347 /* ToolCallImage.swift in Sources */,
 				C0AA13760000000000000B01 /* ToolCallGroupSummary.swift in Sources */,
 				C12800000000000000000003 /* ChatTimelineAccessorySurface.swift in Sources */,
 				C12900000000000000000001 /* ChatActiveRunStatusView.swift in Sources */,
@@ -3244,6 +3289,8 @@
 				1F18000000000000000000B2 /* TranscriptMediaImageLightbox.swift in Sources */,
 				1F18000000000000000000B1 /* ImageLightboxView.swift in Sources */,
 				141200000000000000000B01 /* ImageLightboxPager.swift in Sources */,
+				589E18DE47874AEFA0581A85 /* ChatOutputs.swift in Sources */,
+				F8B44214DAAE47F8901D0886 /* ChatOutputsView.swift in Sources */,
 				C0DE34000000000000000008 /* TranscriptMediaPreviewViewModel.swift in Sources */,
 				C0DE34000000000000000009 /* TranscriptMediaDataLoader.swift in Sources */,
 				C0DE3400000000000000000D /* TranscriptMediaExportSupport.swift in Sources */,
@@ -3271,6 +3318,7 @@
 					E1727000000000000000A001 /* HermesThemeRequest.swift in Sources */,
 					E1013000000000000000A001 /* HermesChatSideTasks.swift in Sources */,
 					E1139000000000000000A001 /* HermesChatActivity.swift in Sources */,
+					E1740000000000000000B001 /* HermesReplySpeech.swift in Sources */,
 					E1139000000000000000A003 /* HermesPlanViews.swift in Sources */,
 					E1141000000000000000A001 /* HermesRequestCards.swift in Sources */,
 					E1036000000000000000A001 /* HermesSlashCommands.swift in Sources */,
@@ -3337,6 +3385,7 @@
 				A710739233F64F4FA4C2B700 /* ComposerVoiceInputController.swift in Sources */,
 				8B71DA2AAC521382F54A841C /* InsightsView.swift in Sources */,
 				C0DE512E0000000000000202 /* InsightsModels.swift in Sources */,
+				BEF2D92C50F8A34C5CD199B2 /* EditReview.swift in Sources */,
 				C0DE512E0000000000000204 /* SectionCard.swift in Sources */,
 				C08650000000000000000002 /* ActionToast.swift in Sources */,
 				C13730000000000000000002 /* DelayedStatus.swift in Sources */,
@@ -3388,6 +3437,7 @@
 				E1582000000000000000A007 /* PluginsModelTests.swift in Sources */,
 				E1629000000000000000A007 /* ConnectedAppsModelTests.swift in Sources */,
 				E1112000000000000000A003 /* HermesWorkspaceFileClientTests.swift in Sources */,
+				F1917000000000000000B003 /* HermesMediaFileTests.swift in Sources */,
 				E1075000000000000000A009 /* HermesUpdateClientTests.swift in Sources */,
 				E1075000000000000000A007 /* HermesUpdateMachineTests.swift in Sources */,
 				E1074000000000000000A003 /* HermesInsightsClientTests.swift in Sources */,
@@ -3548,6 +3598,7 @@
 				1D1FF0000000000000000B36 /* SourceFileViewModelTests.swift in Sources */,
 				C03120000000000000B008 /* TurnFileChangeAggregatorTests.swift in Sources */,
 				C0AA02000000000000000B03 /* ToolCallSummaryFormatterTests.swift in Sources */,
+				1F34ACB698972D916EFE78A8 /* ToolCallImageTests.swift in Sources */,
 				C0AA13760000000000000B02 /* ToolCallGroupSummaryTests.swift in Sources */,
 				C0AA13780000000000000B02 /* ClarifyResultTests.swift in Sources */,
 				C08640000000000000000003 /* ToolCallDiffTests.swift in Sources */,
@@ -3603,6 +3654,7 @@
 				D0M1C0000000000000000009 /* MarkdownMathLayoutCacheTests.swift in Sources */,
 				C0DE34000000000000000003 /* TranscriptMediaParserTests.swift in Sources */,
 				C0DE86700000000000000003 /* TranscriptImageCacheTests.swift in Sources */,
+				DF618BE221334AE9A198BD37 /* ChatOutputsTests.swift in Sources */,
 				C0DE3400000000000000000B /* TranscriptMediaPreviewViewModelTests.swift in Sources */,
 				C0DE12000000000000000003 /* TranscriptLinkPreviewTests.swift in Sources */,
 				A04500000000000000000008 /* LiveActivityTests.swift in Sources */,
@@ -4186,7 +4238,7 @@
 			repositoryURL = "https://github.com/mgriebling/SwiftMath.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 1.7.3;
+				minimumVersion = 1.8.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

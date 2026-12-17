@@ -93,7 +93,7 @@ struct Mode {
                                                 "kind", "choices", "command", "submission_id", "input_id", "outcome",
                                                 "reason", "message", "question", "description", "operation",
                                                 "branched_session_id", "deleted_ids", "headline", "key", "value", "scope",
-                                                "provider"])
+                                                "provider", "controls", "detail", "field"])
         }
         return local ? Sanitizer.keptStrings.union(["command", "description", "choices", "name", "request_id"]) : Sanitizer.keptStrings
     }
@@ -215,6 +215,7 @@ final class Capture {
             }
             _ = try await call("prompt.submit", submitted)
             try await waitForSettledTurn(runtime: runtime, from: firstFrame)
+            let freshBreakdown = mode.local ? try await reply("session.context_breakdown", ["session_id": .string(runtime)]) : .null
             let visible = try await listed(storedID, includeHidden: false)
             let listedWithHidden = try await listed(storedID, includeHidden: true)
             guard !visible, listedWithHidden else {
@@ -226,11 +227,14 @@ final class Capture {
             let resume = try await call("session.resume", resumed)
             if let id = resume["session_id"].text, !runtimes.contains(id) { runtimes.append(id) }
             guard resume["running"].flag == false else { throw Failure("session.resume reports the turn still running") }
+            let reopenedBreakdown = mode.local
+                ? try await reply("session.context_breakdown", ["session_id": resume["session_id"]]) : .null
             let analytics = mode.local ? try await readAnalytics() : .null
             try await cleanUp(runtimes: runtimes, stored: storedID, submission: submission)
             return (.object([
                 "status": status, "profiles": profiles, "resume": resume, "runtime_id": .string(runtime), "frames": .array(frames),
-                "analytics": analytics, "captured_at": .string(ISO8601DateFormatter().string(from: Date()))
+                "analytics": analytics, "context_breakdown": .object(["fresh": freshBreakdown, "reopened": reopenedBreakdown]),
+                "captured_at": .string(ISO8601DateFormatter().string(from: Date()))
             ]), ticket)
         } catch {
             do {
@@ -477,7 +481,8 @@ enum Sanitizer {
             let reads = analytics.mapValues { clean($0, transcript: false, mode: mode, keeping: ["day", "provider"]) }
             return [
                 "turn-tool-approval-frames.json": try HermesFixtureCapture.encode(.object(file)),
-                "analytics.json": try HermesFixtureCapture.encode(.object(stamp.merging(reads) { $1 }))
+                "analytics.json": try HermesFixtureCapture.encode(.object(stamp.merging(reads) { $1 })),
+                "context-breakdown.json": try contextBreakdown(raw, stamp: stamp, mode: mode)
             ]
         }
 
@@ -504,6 +509,14 @@ enum Sanitizer {
             "session-resume.json": try HermesFixtureCapture.encode(clean(raw["resume"], transcript: true, mode: mode)),
             "turn-frames.json": try HermesFixtureCapture.encode(clean(.array(turn), transcript: true, mode: mode))
         ]
+    }
+
+    static func contextBreakdown(_ raw: JSON, stamp: [String: JSON], mode: Mode) throws -> Data {
+        guard let reads = raw["context_breakdown"].fields, !reads.isEmpty, reads.values.allSatisfy({ $0 != .null }) else {
+            throw Failure("the capture has no context_breakdown; record it again")
+        }
+        let cleaned = reads.mapValues { clean($0, transcript: false, mode: mode, keeping: ["label", "context_source"]) }
+        return try HermesFixtureCapture.encode(.object(stamp.merging(cleaned) { $1 }))
     }
 
     static func settledTurn(_ frames: [JSON], runtime: String, mode: Mode) throws -> [JSON] {
@@ -610,7 +623,8 @@ struct CanonicalCapture {
         ("canonical-withdrawn-complete.json", "withdrawn_complete"), ("canonical-stale-generation.json", "stale_generation"),
         ("canonical-second-turn-start.json", "second_turn_start"),
         ("canonical-clarify-lifecycle.json", "clarify_lifecycle"),
-        ("canonical-mutations.json", "mutations"), ("canonical-settings.json", "settings")
+        ("canonical-mutations.json", "mutations"), ("canonical-settings.json", "settings"),
+        ("canonical-queued-controls.json", "queued_controls")
     ]
 
     func run() async throws -> JSON {
@@ -636,6 +650,10 @@ struct CanonicalCapture {
             try await capture.call("session.resume", ["profile": profile, "session_id": .string(session),
                                                       "source": .string("gui"), "omit_messages": .bool(true)])
         }
+        func breakdown() async throws -> JSON {
+            try await capture.reply("session.context_breakdown", ["profile": profile, "session_id": .string(session)])
+        }
+        let unrunBreakdown = try await breakdown()
         let idle = try await resume()
         let repeated = try await resume()
         guard idle["subscription_id"] == repeated["subscription_id"] else { throw Failure("a second resume changed the subscription") }
@@ -658,6 +676,7 @@ struct CanonicalCapture {
             try await capture.call("session.events.since", ["profile": profile, "session_id": .string(session),
                                                             "last_seen": .number(Double(cursor)), "replay_epoch": epoch])
         }
+        let ranBreakdown = try await breakdown()
         let ownEpoch = running["replay_epoch"]
         let replayed = try await replay(ownEpoch, from: 0)
         let mismatch = try await replay(socketEpoch, from: 0)
@@ -675,14 +694,16 @@ struct CanonicalCapture {
         let turns = try await captureTurns()
         let mutations = try await captureMutations()
         let settings = try await captureSettings()
+        let queuedControls = try await captureQueuedControls()
 
         return .object([
             "status": status, "status_signed_in": signedIn, "refresh_refused": refused,
             "ready": .object(ready), "create": create, "resume_idle": idle, "resume_repeat": repeated,
             "resume_running": running, "replay": replayed, "replay_epoch_mismatch": mismatch,
             "replay_gap": gap, "detach": .array([detached, stale]), "profile_create": sibling,
+            "context_breakdown": .object(["unrun": unrunBreakdown, "ran": ranBreakdown]),
             "captured_at": .string(ISO8601DateFormatter().string(from: Date()))
-        ].merging(turns) { $1 }.merging(["mutations": mutations, "settings": settings]) { $1 })
+        ].merging(turns) { $1 }.merging(["mutations": mutations, "settings": settings, "queued_controls": queuedControls]) { $1 })
     }
 
     private func captureSettings() async throws -> JSON {
@@ -793,6 +814,57 @@ struct CanonicalCapture {
         ])
     }
 
+    private func captureQueuedControls() async throws -> JSON {
+        let profile = JSON.string(mode.profile)
+        guard let session = try await capture.call("session.create", ["profile": profile, "source": .string("gui")])["session_id"].text
+        else { throw Failure("session.create returned no session_id") }
+        func submit(_ text: String) async throws -> JSON {
+            try await capture.call("prompt.submit", ["profile": profile, "session_id": .string(session), "text": .string(text),
+                                                     "queued": .bool(true), "submission_id": .string(UUID().uuidString)])
+        }
+        func event(_ type: String, from start: Int, where match: (JSON) -> Bool = { _ in true }) async throws -> JSON {
+            let found = { (frame: JSON) in Self.event(frame, of: session) == type && match(frame["params"]) }
+            try await capture.readFrames(from: start, until: found)
+            guard let frame = capture.frames.dropFirst(start).first(where: found) else { throw Failure("no \(type)") }
+            return frame["params"]
+        }
+        let start = capture.frames.count
+        _ = try await submit(mode.prompt)
+        let approval = try await event("approval.request", from: start)
+        let edited = try await submit("Then the tests")
+        let steered = try await submit("And the docs")
+        let queued = try await capture.call("session.resume", ["profile": profile, "session_id": .string(session),
+                                                               "source": .string("gui"), "omit_messages": .bool(true)])
+        guard queued["pending"].list?.filter({ $0["status"].text == "queued" }).allSatisfy({ $0["controls"] == .array([.string("steer"), .string("replace")]) }) == true
+        else { throw Failure("the queued rows do not offer steer and replace") }
+        let replaced = try await capture.call("prompt.replace_queued", [
+            "profile": profile, "session_id": .string(session), "admission_id": edited["admission_id"],
+            "submission_id": .string(UUID().uuidString), "text": .string("Then the lint")
+        ])
+        let steer = try await capture.call("prompt.steer_queued", ["profile": profile, "session_id": .string(session),
+                                                                   "admission_id": steered["admission_id"]])
+        var asked = approval
+        var answered: Set<String> = []
+        while let prompt = asked["payload"]["prompt_id"].text, answered.insert(prompt).inserted {
+            _ = try await capture.call("approval.respond", [
+                "profile": profile, "session_id": .string(session), "execution_generation": asked["payload"]["execution_generation"],
+                "prompt_id": asked["payload"]["prompt_id"], "choice": .string("once")
+            ])
+            let next = try await event("approval.request", from: start) {
+                $0["admission_id"] == replaced["admission_id"] || !answered.contains($0["payload"]["prompt_id"].text ?? "")
+            }
+            guard next["admission_id"] != replaced["admission_id"] else { break }
+            asked = next
+        }
+        let refused = try await capture.reply("prompt.steer_queued", ["profile": profile, "session_id": .string(session),
+                                                                      "admission_id": replaced["admission_id"]])
+        guard refused["error"]["data"]["reason"].text == "admission_started" else { throw Failure("a started prompt's steer was not refused") }
+        let cancelled = try await capture.call("prompt.cancel", ["profile": profile, "session_id": .string(session),
+                                                                 "admission_id": replaced["admission_id"]])
+        return .object(["pending": queued["pending"], "replace": replaced, "steer": steer, "cancel": cancelled,
+                        "refusal": refused["error"]])
+    }
+
     private func captureTurns() async throws -> [String: JSON] {
         let profile = JSON.string(mode.profile)
         func session() async throws -> String {
@@ -871,6 +943,7 @@ struct CanonicalCapture {
             let file = stamp.merging(["reply": Sanitizer.clean(raw[key], transcript: true, mode: mode)]) { $1 }
             files[name] = try HermesFixtureCapture.encode(.object(file))
         }
+        files["canonical-context-breakdown.json"] = try Sanitizer.contextBreakdown(raw, stamp: stamp, mode: mode)
         return files
     }
 }

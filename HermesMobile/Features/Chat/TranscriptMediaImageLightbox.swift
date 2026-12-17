@@ -8,12 +8,14 @@ extension TranscriptMediaReference {
 }
 
 extension ImageLightboxGallery where Item == TranscriptMediaPreviewItem {
-    init(tapped: TranscriptMediaReference, in replyMedia: [TranscriptMediaReference]) {
-        self.init(
-            tapped: TranscriptMediaPreviewItem(reference: tapped),
-            siblings: replyMedia.map(TranscriptMediaPreviewItem.init(reference:)),
-            isImage: \.reference.opensInImageLightbox
-        )
+    convenience init(tapped: TranscriptMediaReference, in replyMedia: [TranscriptMediaReference], workspaceRoot: String? = nil) {
+        func preview(_ reference: TranscriptMediaReference) -> TranscriptMediaPreviewItem {
+            let displayPath = workspaceRoot.flatMap {
+                FileReference.resolvedLocalFile(reference.rawReference, workspaceRoot: $0)?.display
+            }
+            return TranscriptMediaPreviewItem(reference: reference, displayPath: displayPath)
+        }
+        self.init(tapped: preview(tapped), siblings: replyMedia.map(preview), isImage: \.reference.opensInImageLightbox)
     }
 }
 
@@ -52,7 +54,7 @@ struct TranscriptMediaImageLightbox: View {
         ImageLightboxView(
             content: content,
             title: item.reference.displayName,
-            path: item.reference.rawReference,
+            path: item.displayPath ?? item.reference.rawReference,
             imageAccessibilityLabel: item.reference.accessibilityName,
             page: page,
             onRetry: { Task { await loadMedia(force: true) } }
@@ -81,7 +83,6 @@ struct TranscriptMediaImageLightbox: View {
         .sheet(item: $sharedFile) { file in
             FileShareSheet(fileURL: file.url)
                 .presentationDetents([.medium, .large])
-                .ignoresSafeArea()
         }
         .alert(
             "Saved",

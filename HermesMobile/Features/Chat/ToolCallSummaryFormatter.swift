@@ -38,6 +38,19 @@ struct ToolCallLogEntry: Identifiable, Equatable {
     let row: ToolCallLogRow
 
     var id: String { toolCall.presentationID }
+
+    var title: String {
+        switch row.status {
+        case .success: row.summary
+        case .failure: ToolCallSummaryFormatter.failureTitle(for: toolCall)
+        case .interrupted: row.statusText
+        case .running: ToolCallSummaryFormatter.runningTitle(for: toolCall)
+        }
+    }
+
+    var detail: String? {
+        row.detail ?? (row.status == .success ? nil : toolCall.displayName)
+    }
 }
 
 enum ToolCallSummaryFormatter {
@@ -129,6 +142,20 @@ enum ToolCallSummaryFormatter {
         if name.contains("search") || name.contains("grep") || name.contains("find") { return .search }
         if name.contains("write") || name.contains("patch") || name.contains("edit") { return .write }
         return .unknown
+    }
+
+    static func runningTitle(for toolCall: ToolCall) -> String {
+        switch kind(forToolNamed: toolCall.name) {
+        case .shell: String(localized: "Running command")
+        case .read: String(localized: "Reading files")
+        case .write: String(localized: "Editing")
+        case .search: String(localized: "Searching files")
+        default: String(localized: "Using tool")
+        }
+    }
+
+    static func failureTitle(for toolCall: ToolCall) -> String {
+        kind(forToolNamed: toolCall.name) == .shell ? String(localized: "Command failed") : String(localized: "Action Failed")
     }
 
     private static func summary(kind: Kind, name: String?) -> String {
@@ -241,11 +268,14 @@ enum ToolCallSummaryFormatter {
     }
 
     static func changedPaths(args: [String: JSONValue]) -> [String] {
+        var seen = Set<String>()
+        return rawChangedPaths(args: args).compactMap { nonEmpty($0) }.filter { seen.insert($0).inserted }
+    }
+
+    static func rawChangedPaths(args: [String: JSONValue]) -> [String] {
         var paths: [String] = []
         func append(_ value: JSONValue?) {
-            if let string = string(value), !paths.contains(string) {
-                paths.append(string)
-            }
+            if case let .string(path)? = value { paths.append(path) }
         }
 
         for key in ["path", "file_path", "file", "target", "destination", "name"] {
@@ -307,6 +337,19 @@ enum ToolCallSummaryFormatter {
             return value
         }
         return String(value.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func completedSuccessfully(_ toolCall: ToolCall) -> Bool {
+        toolCall.isCompleted && settledStatus(for: toolCall) == .success
+    }
+
+    static func settledStatus(for toolCall: ToolCall) -> ToolCallLogRow.Status {
+        status(
+            for: toolCall,
+            kind: kind(forToolNamed: toolCall.name),
+            resultText: toolCall.isError == nil ? resultText(for: toolCall) : nil,
+            isLive: false
+        )
     }
 
     private static func status(

@@ -10,6 +10,7 @@ struct ClarificationRequestInset: View {
     let isHapticsEnabled: Bool
     let onSubmit: (String) -> Void
     let onStop: () -> Void
+    let isComposerFocused: Bool
     let onDismissKeyboard: () -> Void
     let onFootprintChange: (CGFloat) -> Void
 
@@ -24,7 +25,7 @@ struct ClarificationRequestInset: View {
             onExpand: { setExpanded(true) },
             onStop: onStop
         )
-        .accessibilityHidden(isExpanded)
+        .underRequestCard(isExpanded)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
         } action: { height in
@@ -42,13 +43,14 @@ struct ClarificationRequestInset: View {
                         onSubmit: onSubmit,
                         onCollapse: { setExpanded(false) },
                         onDismissKeyboard: onDismissKeyboard,
-                        onCannotFit: { setExpanded(false) }
+                        onCannotFit: { if !isComposerFocused { setExpanded(false) } }
                     )
                     .transition(.move(edge: .bottom))
                 }
             }
             .clipped()
         }
+        .collapsesWhileComposing(isComposerFocused, isExpanded: $isExpanded)
         .onChange(of: prompt.id, initial: true) {
             announceRequest()
         }
@@ -56,9 +58,7 @@ struct ClarificationRequestInset: View {
 
     private func setExpanded(_ expanded: Bool) {
         guard expanded != isExpanded else { return }
-        if !expanded {
-            onDismissKeyboard()
-        }
+        onDismissKeyboard()
         ChatHaptics.disclosureToggled(isEnabled: isHapticsEnabled)
         withAnimation(ChatMotion.clarificationToggle(reduceMotion: reduceMotion)) {
             isExpanded = expanded
@@ -85,6 +85,7 @@ struct ClarificationRequestBar: View {
     var kind: Kind = .input
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.composerOffersStop) private var composerOffersStop
     @ScaledMetric(relativeTo: .body) private var stopButtonSize: CGFloat = 32
 
     static func summary(for question: String) -> String {
@@ -100,17 +101,17 @@ struct ClarificationRequestBar: View {
                 HStack(spacing: 10) {
                     Image(systemName: isApproval ? "exclamationmark.triangle.fill" : "questionmark.circle")
                         .font(AppFont.subheadline(weight: .semibold))
-                        .foregroundStyle(isApproval ? AnyShapeStyle(.yellow) : AnyShapeStyle(.appSecondary))
+                        .foregroundStyle(isApproval ? AnyShapeStyle(.orange) : AnyShapeStyle(.appSecondary))
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 1) {
                         Text(isApproval ? "Approval needed" : "Input needed")
-                            .font(AppFont.caption(weight: .semibold))
-                            .foregroundStyle(isApproval ? AnyShapeStyle(.yellow) : AnyShapeStyle(.appSecondary))
-
-                        Text(summary)
-                            .font(AppFont.subheadline())
+                            .font(AppFont.footnote(weight: .semibold))
                             .foregroundStyle(.appPrimary)
+
+                        Text(verbatim: summary)
+                            .font(AppFont.subheadline())
+                            .foregroundStyle(.appSecondary)
                             .lineLimit(1)
                     }
 
@@ -119,7 +120,7 @@ struct ClarificationRequestBar: View {
                     if approvalCount > 1 {
                         Text(approvalCount, format: .number)
                             .font(AppFont.caption(weight: .bold))
-                            .foregroundStyle(.yellow)
+                            .foregroundStyle(.appPrimary)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 1)
                             .background(Color.yellow.opacity(0.18), in: Capsule())
@@ -137,20 +138,23 @@ struct ClarificationRequestBar: View {
             .accessibilityLabel(isApproval ? "Expand approval" : "Expand clarification")
             .accessibilityValue(accessibilityValue)
 
-            Button(action: onStop) {
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: stopButtonSize, height: stopButtonSize)
-                    .background(Color.red.opacity(colorScheme == .dark ? 0.22 : 0.12))
-                    .foregroundStyle(.red)
-                    .clipShape(Circle())
+            if !composerOffersStop {
+                Button(action: onStop) {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: stopButtonSize, height: stopButtonSize)
+                        .background(Color.red.opacity(colorScheme == .dark ? 0.22 : 0.12), in: Circle())
+                        .foregroundStyle(.red)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.chatTactile(.icon))
+                .disabled(isStopping)
+                .accessibilityLabel("Stop response")
             }
-            .buttonStyle(.chatTactile(.icon))
-            .disabled(isStopping)
-            .accessibilityLabel("Stop response")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 8)
+        .padding(.leading, 16)
+        .padding(.trailing, composerOffersStop ? 18 : 6)
         .padding(.vertical, 8)
         .frame(maxWidth: 560)
         .pendingRequestCardSurface(cornerRadius: ChatComposerMetrics.cardCornerRadius)
@@ -161,6 +165,12 @@ struct ClarificationRequestBar: View {
             }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    func underRequestCard(_ isExpanded: Bool) -> some View {
+        ZStack {
+            if isExpanded { hidden() } else { self }
+        }
     }
 
     private var isApproval: Bool { kind != .input }
@@ -190,7 +200,6 @@ struct ClarificationRequestCard: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @ScaledMetric(relativeTo: .body) private var collapseButtonSize: CGFloat = 28
     @ScaledMetric(relativeTo: .body) private var minimumBodyHeight: CGFloat = 44
     @State private var headerHeight: CGFloat?
     @State private var responseHeight: CGFloat?
@@ -235,7 +244,7 @@ struct ClarificationRequestCard: View {
 
             expirationView
 
-            collapseButton
+            PendingRequestCollapseButton(action: onCollapse)
         }
         .fixedSize(horizontal: false, vertical: true)
         .contentShape(Rectangle())
@@ -246,19 +255,6 @@ struct ClarificationRequestCard: View {
         } action: { height in
             headerHeight = height
         }
-    }
-
-    private var collapseButton: some View {
-        Button(action: onCollapse) {
-            Image(systemName: "chevron.down")
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: collapseButtonSize, height: collapseButtonSize)
-                .background(.primary.opacity(0.08))
-                .foregroundStyle(.appSecondary)
-                .clipShape(Circle())
-        }
-        .buttonStyle(.chatTactile(.icon))
-        .accessibilityLabel("Collapse clarification")
     }
 
     private var question: some View {
@@ -493,6 +489,7 @@ struct ClarificationRequestCard: View {
 
 struct HermesRequestInset: View {
     let request: BotPendingRequest
+    let questionDraft: BotQuestionDraft
     let identity: String
     let maximumExpandedHeight: CGFloat
     let isEnabled: Bool
@@ -505,26 +502,24 @@ struct HermesRequestInset: View {
     let onCredential: (String) -> Void
     let onConnection: (BotConnectionOperation.Answer) -> Void
     let onStop: () -> Void
+    let isComposerFocused: Bool
     let onDismissKeyboard: () -> Void
     let onFootprintChange: (CGFloat) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .body) private var collapseButtonSize: CGFloat = 28
-    @ScaledMetric(relativeTo: .body) private var minimumScrollHeight: CGFloat = 44
+    @ScaledMetric(relativeTo: .body) private var minimumScrollHeight: CGFloat = 88
     @State private var isExpanded = true
     @State private var contentHeight: CGFloat?
+    @State private var focusedField: UUID?
 
     var body: some View {
         ClarificationRequestBar(
             summary: summary,
             isStopping: isStopping,
-            onExpand: {
-                if !canFit { onDismissKeyboard() }
-                setExpanded(true)
-            },
+            onExpand: { setExpanded(true) },
             onStop: onStop
         )
-        .accessibilityHidden(isExpanded)
+        .underRequestCard(isExpanded)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
         } action: { height in
@@ -540,24 +535,24 @@ struct HermesRequestInset: View {
             .clipped()
         }
         .onChange(of: canFit, initial: true) { _, canFit in
-            if !canFit { setExpanded(false) }
+            if !canFit, maximumExpandedHeight > 0, focusedField == nil, !isComposerFocused { setExpanded(false) }
         }
+        .collapsesWhileComposing(isComposerFocused, isExpanded: $isExpanded)
     }
 
-    private var availableScrollHeight: CGFloat { maximumExpandedHeight - collapseButtonSize - 8 }
-
-    private var canFit: Bool { availableScrollHeight >= minimumScrollHeight }
+    private var canFit: Bool { maximumExpandedHeight >= minimumScrollHeight }
 
     private var card: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            collapseButton
+        ScrollViewReader { reader in
             ScrollView {
                 BotPendingRequestCard(
                     request: request, identity: identity, isEnabled: isEnabled, canStop: !isStopping,
                     isAnswering: isAnswering, resolution: resolution,
                     onApprove: { _ in }, onAnswer: onAnswer, onSkip: onSkip, onCredential: onCredential,
-                    onStop: onStop, onConnection: onConnection, subject: .hermes
+                    onStop: onStop, onConnection: onConnection, subject: .hermes, questionDraft: questionDraft,
+                    compact: maximumExpandedHeight < 240
                 )
+                .environment(\.pendingRequestExpansion, Binding(get: { isExpanded }, set: setExpanded))
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.height
                 } action: { height in
@@ -566,22 +561,23 @@ struct HermesRequestInset: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.basedOnSize)
-            .frame(height: max(0, min(contentHeight ?? availableScrollHeight, availableScrollHeight)))
+            .onPreferenceChange(PendingRequestFocus.self) { id in
+                focusedField = id
+                if let id { reader.scrollTo(id, anchor: .center) }
+            }
+            .onScrollGeometryChange(for: CGSize.self) { geometry in
+                CGSize(width: geometry.containerSize.width, height: max(0, geometry.contentSize.height - geometry.containerSize.height))
+            } action: { previous, current in
+                if let focusedField, current.height > previous.height || current.width != previous.width {
+                    reader.scrollTo(focusedField, anchor: .center)
+                }
+            }
         }
+        .frame(height: max(0, min(contentHeight ?? maximumExpandedHeight, maximumExpandedHeight)))
+        .clipShape(.rect(cornerRadius: ChatComposerMetrics.cardCornerRadius))
+        .pendingRequestCardSurface(cornerRadius: ChatComposerMetrics.cardCornerRadius)
         .frame(maxWidth: 560)
         .opacity(contentHeight == nil ? 0 : 1)
-    }
-
-    private var collapseButton: some View {
-        Button { setExpanded(false) } label: {
-            Image(systemName: "chevron.down")
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: collapseButtonSize, height: collapseButtonSize)
-                .background(.appMaterial(.regularMaterial), in: Circle())
-                .foregroundStyle(.appSecondary)
-        }
-        .buttonStyle(.chatTactile(.icon))
-        .accessibilityLabel("Collapse clarification")
     }
 
     private var summary: String {
@@ -596,13 +592,32 @@ struct HermesRequestInset: View {
 
     private func setExpanded(_ expanded: Bool) {
         guard expanded != isExpanded else { return }
-        if !expanded {
-            onDismissKeyboard()
-        }
+        onDismissKeyboard()
         ChatHaptics.disclosureToggled(isEnabled: isHapticsEnabled)
         withAnimation(ChatMotion.clarificationToggle(reduceMotion: reduceMotion)) {
             isExpanded = expanded
         }
+    }
+}
+
+private struct CollapsesWhileComposing: ViewModifier {
+    let isComposerFocused: Bool
+    @Binding var isExpanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.onChange(of: isComposerFocused, initial: true) { wasFocused, isFocused in
+            guard isFocused, isExpanded else { return }
+            withAnimation(wasFocused ? nil : ChatMotion.clarificationToggle(reduceMotion: reduceMotion)) {
+                isExpanded = false
+            }
+        }
+    }
+}
+
+extension View {
+    func collapsesWhileComposing(_ isComposerFocused: Bool, isExpanded: Binding<Bool>) -> some View {
+        modifier(CollapsesWhileComposing(isComposerFocused: isComposerFocused, isExpanded: isExpanded))
     }
 }
 

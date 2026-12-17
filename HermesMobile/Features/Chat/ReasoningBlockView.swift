@@ -3,19 +3,23 @@ import UIKit
 
 struct ReasoningBlockView: View {
     let text: String
+    let groupID: String
     let liveStreamID: String?
+    var startedAt: Date?
 
     @AppStorage(ChatTranscriptDisplaySettings.thinkingAndToolCardsKey) private var thinkingAndToolCards = ThinkingAndToolCards.collapsed
-    @State private var userToggledExpansion: Bool?
+    private var expansion = TranscriptDisclosure()
 
-    init(text: String, liveStreamID: String? = nil) {
+    init(text: String, groupID: String, liveStreamID: String? = nil, startedAt: Date? = nil) {
+        self.groupID = groupID
+        self.startedAt = startedAt
         self.text = text
         self.liveStreamID = liveStreamID
     }
 
     private var isExpanded: Bool {
         ChatTranscriptDisplaySettings.isCardExpanded(
-            userToggled: userToggledExpansion,
+            userToggled: expansion[.thought(groupID)],
             startsExpanded: thinkingAndToolCards.startsExpanded
         )
     }
@@ -31,19 +35,22 @@ struct ReasoningBlockView: View {
             TranscriptLogRowView(
                 summary: isLive ? String(localized: "Thinking") : String(localized: "Thought"),
                 detail: detail,
+                isActive: isLive,
+                startedAt: startedAt,
+                disclosureKey: .thought(groupID),
                 isExpanded: isExpanded,
                 accessibilityLabel: isLive
                     ? String(localized: "Thinking, \(detail)")
                     : String(localized: "Thought, \(detail)"),
                 copyText: { displayText },
-                toggleExpansion: { userToggledExpansion = !isExpanded }
+                toggleExpansion: { expansion[.thought(groupID)] = !isExpanded }
             ) {
                 Image("LucideBrain")
                     .resizable()
                     .scaledToFit()
-                    .foregroundStyle(.appSecondary)
-                    .frame(width: 14, height: 14)
-            } status: {
+                    .foregroundStyle(isLive ? Color(.appAccent) : Color(.appTextSecondary))
+                    .frame(width: 17, height: 17)
+            } accessory: {
                 EmptyView()
             } expandedBody: {
                 reasoningText(displayText)
@@ -54,11 +61,12 @@ struct ReasoningBlockView: View {
     @ViewBuilder
     private func reasoningText(_ displayText: String) -> some View {
         if let liveStreamID {
-            LiveReasoningTextView(text: displayText)
+            StreamingReasoningTextView(text: displayText)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .id(liveStreamID)
         } else {
             Text(displayText)
-                .font(AppFont.caption())
+                .font(AppFont.footnote())
                 .foregroundStyle(.appPrimary)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -180,13 +188,40 @@ enum StreamingReasoningTextStorageUpdate: Equatable {
     }
 }
 
-private struct LiveReasoningTextView: View {
-    let text: String
+class LiveReasoningTextView: UITextView {
+    private var followsTail = true
+    private var previousOffsetY: CGFloat = 0
 
-    var body: some View {
-        StreamingReasoningTextView(text: text)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .allowsHitTesting(false)
+    private var tailOffset: CGFloat {
+        max(0, contentSize.height + adjustedContentInset.bottom - bounds.height)
+    }
+
+    override var contentOffset: CGPoint {
+        didSet {
+            if !followsTail, isScrollEnabled, contentOffset.y > oldValue.y, contentOffset.y >= tailOffset - 0.5 {
+                followsTail = true
+            }
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        defer { previousOffsetY = contentOffset.y }
+        guard isScrollEnabled else {
+            followsTail = true
+            return
+        }
+
+        let isAtTail = contentOffset.y >= tailOffset - 0.5
+        if isAtTail {
+            followsTail = true
+        } else if isDragging, !isDecelerating, contentOffset.y < previousOffsetY {
+            followsTail = false
+        }
+        guard followsTail, !isTracking, !isDragging, !isDecelerating else { return }
+        if abs(contentOffset.y - tailOffset) > 0.5 {
+            contentOffset = CGPoint(x: contentOffset.x, y: tailOffset)
+        }
     }
 }
 
@@ -198,7 +233,7 @@ private struct StreamingReasoningTextView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UITextView {
-        let textView = TailPinnedTextView()
+        let textView = LiveReasoningTextView()
         textView.isEditable = false
         textView.isSelectable = false
         textView.isScrollEnabled = false
@@ -213,7 +248,7 @@ private struct StreamingReasoningTextView: UIViewRepresentable {
     }
 
     func updateUIView(_ textView: UITextView, context: Context) {
-        let font = UIFont.app(forTextStyle: .caption1, at: context.environment.dynamicTypeSize)
+        let font = UIFont.app(forTextStyle: .footnote, at: context.environment.dynamicTypeSize)
         let textColor = UIColor.appText
         let layoutDirection = context.environment.layoutDirection
 
@@ -244,18 +279,6 @@ private struct StreamingReasoningTextView: UIViewRepresentable {
             uiView.isScrollEnabled = layout.scrolls
         }
         return CGSize(width: width, height: layout.frameHeight)
-    }
-
-    final class TailPinnedTextView: UITextView {
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            guard isScrollEnabled else { return }
-
-            let tailOffset = max(0, contentSize.height + adjustedContentInset.bottom - bounds.height)
-            if abs(contentOffset.y - tailOffset) > 0.5 {
-                contentOffset = CGPoint(x: contentOffset.x, y: tailOffset)
-            }
-        }
     }
 
     @MainActor

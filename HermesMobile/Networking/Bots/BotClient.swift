@@ -3,11 +3,13 @@ import Foundation
 @MainActor final class BotClient: BotTransport {
     private var gateway: HermesGateway
     private let profile: String?
+    private let speechSocketFactory: ((URLRequest) -> any BotSocket)?
     let consumerID: Int
     let http: HermesConnection
     private var attempt = 0
     private var imageUploads: [UUID: Task<BotUploadedImage, Error>] = [:]
     private var artifactTasks: [UUID: Task<Data, Error>] = [:]
+    private let mediaFiles = NSHashTable<HermesMediaFile>.weakObjects()
     var replayEpoch: String? { gateway.replayEpoch }
     var speaksCanonicalProtocol: Bool { gateway.speaksCanonicalProtocol }
     var serverVersion: String? { http.serverVersion }
@@ -16,6 +18,7 @@ import Foundation
     var lastAttempt: HermesAttemptRecord? { http.lastAttempt }
     var onEvent: ((BotJSON) -> Void)?
     var onDisconnect: ((Error) -> Void)?
+    var onSpeechInvalidated: (() -> Void)?
 
     convenience init(saved connection: BotConnection, server: URL, profile: String? = nil) {
         self.init(http: HermesConnections.shared.connection(for: connection, server: server), profile: profile)
@@ -28,9 +31,10 @@ import Foundation
             rpcDeadline: rpcDeadline, heartbeatInterval: heartbeatInterval, socketFactory: socketFactory)))
     }
 
-    init(http: HermesConnection, profile: String? = nil) {
+    init(http: HermesConnection, profile: String? = nil, speechSocketFactory: ((URLRequest) -> any BotSocket)? = nil) {
         self.http = http
         self.profile = profile
+        self.speechSocketFactory = speechSocketFactory
         gateway = http.gateway
         consumerID = http.makeConsumerID()
     }
@@ -59,15 +63,20 @@ import Foundation
         try await gateway.respond(toRequest: id, result: result, for: consumerID, validateDispatch: validateDispatch)
     }
 
-    func artifactData(path: String, context: BotArtifactContext, limit: Int?) async throws -> Data {
+    private func artifactRequest(path: String, context: BotArtifactContext) throws -> URLRequest {
         guard context.connectionID == http.connection.id, gateway.isAttached(consumerID) else { throw BotFailure.stale }
-        let attempt = self.attempt
-        let request = try HermesREST.downloadArtifact(path: path, profile: context.profile, sessionID: context.sessionID)
+        return try HermesREST.downloadArtifact(path: path, profile: context.profile, sessionID: context.sessionID)
             .request(base: http.connection.address)
+    }
+
+    func artifactData(path: String, context: BotArtifactContext, limit: Int?) async throws -> Data {
+        let request = try artifactRequest(path: path, context: context)
+        let attempt = self.attempt
         let id = UUID()
         let http = self.http
         let task = Task {
-            try await http.authorized(request, validateDispatch: { try self.checkOwner(attempt) }) { request, session in
+            try await http.authorized(request, deadline: limit == nil ? .transfer : .standard,
+                                      validateDispatch: { try self.checkOwner(attempt) }) { request, session in
                 try await BotArtifactDownload.data(session: session, request: request, limit: limit, allowsEmpty: limit == nil)
             }
         }
@@ -78,6 +87,20 @@ import Foundation
             try checkOwner(attempt)
             return data
         } onCancel: { task.cancel() }
+    }
+
+    func mediaFile(path: String, context: BotArtifactContext,
+                   validate: @escaping @MainActor @Sendable () throws -> Void) throws -> HermesMediaFile {
+        let request = try artifactRequest(path: path, context: context)
+        let attempt = self.attempt
+        let media = HermesMediaFile(request: request, fileExtension: URL(fileURLWithPath: path).pathExtension, http: http) {
+            [weak self] in
+            guard let self else { throw BotFailure.stale }
+            try self.checkOwner(attempt)
+            try validate()
+        }
+        mediaFiles.add(media)
+        return media
     }
 
     func keepPlatformNote(profile: String) async {
@@ -102,6 +125,40 @@ import Foundation
         return profile
     }
 
+    func sessionTimeline(_ key: String, profile: String, after: Int) async throws -> HermesPromptTimelinePage {
+        let reply = try await promptRead(.sessionTimeline(key: key, profile: profile, after: after), key: key, profile: profile)
+        return try HermesPromptTimelinePage(reply)
+    }
+
+    func promptWindow(_ key: String, profile: String, start: HermesPromptWindow.Start) async throws -> HermesPromptWindow {
+        let request: HermesREST = switch start {
+        case .prompt(let id): .sessionMessagesAround(key: key, profile: profile, rowID: id)
+        case .after(_, let offset): .sessionMessagesForward(key: key, profile: profile, offset: offset)
+        }
+        let reply = try await promptRead(request, key: key, profile: profile)
+        return try HermesPromptWindow(reply, start: start)
+    }
+
+    private func promptRead(_ request: HermesREST, key: String, profile: String) async throws -> BotJSON {
+        guard gateway.isAttached(consumerID) else { throw BotFailure.stale }
+        let attempt = self.attempt
+        let reply = try await http.reply(request, validateDispatch: { try self.checkOwner(attempt) })
+        try checkOwner(attempt)
+        let body = try? JSONDecoder().decode(BotJSON.self, from: reply.body)
+        if reply.status == 404 {
+            if body?["detail"].text?.hasPrefix("No such API endpoint") == true
+                || body?["error"].text?.hasPrefix("Headless backend") == true {
+                throw HermesPromptReadError.unavailable
+            }
+            throw HermesPromptReadError.missing
+        }
+        guard reply.status == 200 else { throw BotFailure.rejected(reply.status) }
+        guard let body else { throw BotFailure.unsupported }
+        if let owner = body["profile"].text, owner != profile { throw BotFailure.wrongIdentity }
+        if let session = body["session_id"].text, session != key { throw BotFailure.wrongIdentity }
+        return body
+    }
+
     func sessionMessages(_ key: String, profile: String, offset: Int?) async throws -> [BotJSON]? {
         guard gateway.isAttached(consumerID) else { throw BotFailure.stale }
         let attempt = self.attempt
@@ -120,21 +177,21 @@ import Foundation
         return messages
     }
 
-    func speech(text: String, profile: String) async throws -> Data {
-        let attempt = self.attempt
-        let request = try HermesREST.speak(text: text, profile: profile).request(base: http.connection.address)
-        return try await http.authorized(request, deadline: .provisioning,
-                                         validateDispatch: { try self.checkOwner(attempt) }) { request, session in
-            try Self.speechAudio(fromReply: try await BotArtifactDownload.data(session: session, request: request))
+    func speechSocket(profile: String) async throws -> any BotSocket {
+        guard !http.isRetired, self.profile == nil || self.profile == profile else {
+            onSpeechInvalidated?()
+            throw BotFailure.stale
         }
-    }
-
-    nonisolated static func speechAudio(fromReply body: Data) throws -> Data {
-        guard let url = (try? JSONDecoder().decode(BotJSON.self, from: body))?["data_url"].text,
-              url.hasPrefix("data:"), let comma = url.firstIndex(of: ","), url[..<comma].hasSuffix(";base64"),
-              let audio = Data(base64Encoded: String(url[url.index(after: comma)...])), !audio.isEmpty
-        else { throw BotFailure.unsupported }
-        return audio
+        http.trackSpeech(of: self)
+        let upgrade = try await http.speakStreamUpgrade(profile: profile)
+        try Task.checkCancellation()
+        guard !http.isRetired else { throw BotFailure.stale }
+        if let speechSocketFactory { return speechSocketFactory(upgrade) }
+        let task = http.transferSession.webSocketTask(with: upgrade)
+        task.delegate = BotArtifactRedirectGuard()
+        task.maximumMessageSize = 16 * 1024 * 1024
+        task.resume()
+        return NativeBotSocket(task: task, label: "c\(http.serial) speech")
     }
 
     func sessionPage(profile: String, offset: Int, archived: Bool) async throws -> HermesSessionPage {
@@ -326,5 +383,7 @@ import Foundation
         imageUploads.removeAll()
         for task in artifactTasks.values { task.cancel() }
         artifactTasks.removeAll()
+        for media in mediaFiles.allObjects { media.end() }
+        mediaFiles.removeAllObjects()
     }
 }

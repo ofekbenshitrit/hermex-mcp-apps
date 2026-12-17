@@ -3,30 +3,31 @@ import UIKit
 
 struct ChatScrollMetrics: Equatable {
     let distanceFromBottom: CGFloat
+    let isNearBottom: Bool
     let isUserInteracting: Bool
     let movedAwayFromBottom: Bool
 }
 
 struct ChatScrollObserver: UIViewRepresentable {
-    let isStreaming: Bool
+    let isStreamingText: Bool
     let scrollPositionController: ChatScrollPositionController?
     let onFollowEvent: @MainActor (ChatScrollPolicy.FollowEvent) -> Void
     let onMetrics: @MainActor (ChatScrollMetrics) -> Void
 
     init(
-        isStreaming: Bool,
+        isStreamingText: Bool,
         scrollPositionController: ChatScrollPositionController? = nil,
         onFollowEvent: @escaping @MainActor (ChatScrollPolicy.FollowEvent) -> Void = { _ in },
         onMetrics: @escaping @MainActor (ChatScrollMetrics) -> Void
     ) {
-        self.isStreaming = isStreaming
+        self.isStreamingText = isStreamingText
         self.scrollPositionController = scrollPositionController
         self.onFollowEvent = onFollowEvent
         self.onMetrics = onMetrics
     }
 
     private var metricContext: MetricContext {
-        MetricContext(isStreaming: isStreaming)
+        MetricContext(isStreamingText: isStreamingText)
     }
 
     func makeCoordinator() -> Coordinator {
@@ -58,7 +59,7 @@ struct ChatScrollObserver: UIViewRepresentable {
     }
 
     struct MetricContext: Equatable {
-        let isStreaming: Bool
+        let isStreamingText: Bool
     }
 
     @MainActor
@@ -285,6 +286,9 @@ struct ChatScrollObserver: UIViewRepresentable {
             let isPinned = scrollPositionController?.isHoldingPosition == true
             let metrics = ChatScrollMetrics(
                 distanceFromBottom: geometry.distanceFromBottom,
+                isNearBottom: ChatScrollPolicy.isNearBottom(
+                    distanceFromBottom: geometry.distanceFromBottom, isStreaming: metricContext.isStreamingText
+                ),
                 isUserInteracting: isUserInteracting,
                 movedAwayFromBottom: !isUserInteracting && !isPinned
                     && ChatScrollPolicy.isScrollingAwayFromBottom(previous: deliveredGeometry, current: geometry)
@@ -354,8 +358,21 @@ struct ChatScrollObserver: UIViewRepresentable {
     private(set) var model: ChatViewModel?
     var didLoadMessages = false
     private var viewsOnScreen: [(id: UUID, returnsWaitingSend: (String, HermesWaitingSend.Return) -> Void)] = []
-    private var transcriptsOnScreen: [ChatScrollPositionController] = []
-    private var lastTranscript: ChatScrollPositionController?
+    private var suspensionScheduled = false
+    private var editorPosition: ComposerEditorPosition?
+    var isSearchingComposer: Bool { editorPosition?.search != nil }
+
+    func editorPosition(for view: UUID) -> Binding<ComposerEditorPosition?> {
+        Binding(get: { self.editorPosition }, set: { position in
+            guard self.viewsOnScreen.last?.id == view else { return }
+            self.editorPosition = position
+        })
+    }
+
+    var didApplyInitialComposerFocusPolicy = false
+
+    let find = ChatFind()
+    let reader = TranscriptReader()
 
     nonisolated init() {}
 
@@ -370,12 +387,34 @@ struct ChatScrollObserver: UIViewRepresentable {
     }
 
     func viewDisappeared(_ view: UUID) -> Bool {
-        viewsOnScreen.removeAll { $0.id == view }
-        if let staying = viewsOnScreen.last { model?.onWaitingSendReturned = staying.returnsWaitingSend }
-        return viewsOnScreen.isEmpty
+        guard let index = viewsOnScreen.firstIndex(where: { $0.id == view }) else { return false }
+        viewsOnScreen.remove(at: index)
+        if let staying = viewsOnScreen.last {
+            model?.onWaitingSendReturned = staying.returnsWaitingSend
+            return false
+        }
+        if !suspensionScheduled {
+            suspensionScheduled = true
+            DispatchQueue.main.async { [self] in
+                suspensionScheduled = false
+                guard viewsOnScreen.isEmpty else { return }
+                model?.suspendStreamForNavigation()
+                model?.cleanupPollingTasks()
+            }
+        }
+        return true
     }
+}
 
-    func transcriptAppeared(_ controller: ChatScrollPositionController, isFollowing: Bool) {
+@MainActor final class TranscriptReader {
+    let disclosures = TranscriptDisclosures()
+    private var transcriptsOnScreen: [ChatScrollPositionController] = []
+    private var lastTranscript: ChatScrollPositionController?
+    var visible: ChatScrollPositionController? { transcriptsOnScreen.last }
+
+    nonisolated init() {}
+
+    func appeared(_ controller: ChatScrollPositionController, isFollowing: Bool) {
         let previous = transcriptsOnScreen.last ?? lastTranscript
         if let previous, previous !== controller, !isFollowing, let place = previous.readingPlace {
             controller.restore(place)
@@ -384,7 +423,7 @@ struct ChatScrollObserver: UIViewRepresentable {
         lastTranscript = nil
     }
 
-    func transcriptDisappeared(_ controller: ChatScrollPositionController) {
+    func disappeared(_ controller: ChatScrollPositionController) {
         transcriptsOnScreen.removeAll { $0 === controller }
         if transcriptsOnScreen.isEmpty { lastTranscript = controller }
     }
@@ -407,6 +446,7 @@ final class ChatScrollPositionController {
     private weak var contentView: UIView?
     private var mode = Mode.prepend
     private var hasPrependCapture = false
+    private var preservationGeneration = 0
     private var baselineContentHeight: CGFloat?
     private var baselineOffsetY: CGFloat?
     private var contentSizeObservation: NSKeyValueObservation?
@@ -426,8 +466,10 @@ final class ChatScrollPositionController {
     private var lastPlace: ChatScrollPolicy.ReadingPlace?
     var resyncToTop: (() -> Void)?
 
+    var isPreservingPosition: Bool { baselineOffsetY != nil }
+
     var isHoldingPosition: Bool {
-        mode == .hold && baselineOffsetY != nil
+        mode == .hold && isPreservingPosition
     }
 
     func attach(to scrollView: UIScrollView, contentView: UIView? = nil) {
@@ -476,13 +518,16 @@ final class ChatScrollPositionController {
 
     private func place(in scrollView: UIScrollView) -> ChatScrollPolicy.ReadingPlace? {
         guard !rowFrames.isEmpty else { return nil }
-        let topInset = scrollView.adjustedContentInset.top
-        let readingLineY = scrollView.contentOffset.y + topInset - contentOriginY(in: scrollView)
-        return ChatScrollPolicy.reflowAnchor(
-            readingLineY: readingLineY,
-            isAtTop: scrollView.contentOffset.y <= -topInset + 0.5,
+        let offset = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let isAtTop = offset <= 0.5
+        if let anchor = ChatScrollPolicy.reflowAnchor(
+            readingLineY: offset - contentOriginY(in: scrollView),
+            isAtTop: isAtTop,
             rowFrames: rowFrames
-        ).map { .row($0) } ?? .top
+        ) {
+            return .row(anchor)
+        }
+        return isAtTop ? .top : .offsetFromTop(offset)
     }
 
     private func keep(_ place: ChatScrollPolicy.ReadingPlace, in scrollView: UIScrollView, undoesSwiftUIAnchors: Bool) {
@@ -523,6 +568,36 @@ final class ChatScrollPositionController {
         lastPlace = readingPlace
         cancelPreservation()
         scrollView = nil
+    }
+
+    @discardableResult
+    func loadOlderMessagesPreservingPosition(
+        _ load: () async -> Bool,
+        fallback: () -> Void = {}
+    ) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        let captured = capture()
+        let generation = preservationGeneration
+        weak var viewport = scrollView
+        let loaded = await load()
+        guard generation == preservationGeneration else {
+            if loaded, !Task.isCancelled, let viewport, viewport === scrollView {
+                armReflow(isFollowing: false)
+            }
+            return loaded && !Task.isCancelled
+        }
+        guard loaded, !Task.isCancelled else {
+            cancelPreservation()
+            return false
+        }
+        if captured {
+            if !restoreAfterPrepend() { armReflow(isFollowing: false) }
+        } else {
+            await Task.yield()
+            guard !Task.isCancelled else { return false }
+            if generation == preservationGeneration { fallback() }
+        }
+        return true
     }
 
     @discardableResult
@@ -598,6 +673,33 @@ final class ChatScrollPositionController {
         cancelPreservation()
     }
 
+    func searchAnchor(for renderID: String, highlight: TranscriptHighlight?, fallback: UnitPoint) -> UnitPoint {
+        guard let scrollView, let highlight else { return fallback }
+        scrollView.layoutIfNeeded()
+        let markers = highlight.markers.allObjects.lazy
+            .filter { $0.window != nil && $0.isDescendant(of: scrollView) }
+            .map { (view: $0, point: $0.convert(CGPoint.zero, to: scrollView)) }
+        guard let first = markers.min(by: { ($0.point.y, $0.point.x) < ($1.point.y, $1.point.x) }) else { return fallback }
+        revealInHorizontalScrollView(first.view, inside: scrollView)
+        let visibleHeight = scrollView.bounds.inset(by: scrollView.adjustedContentInset).height
+        guard let frame = rowFrames[renderID], visibleHeight > 0, frame.height > visibleHeight else { return fallback }
+        let offset = first.point.y - contentOriginY(in: scrollView) - frame.minY
+        let fraction = (offset - visibleHeight * 0.4) / (frame.height - visibleHeight)
+        return UnitPoint(x: 0.5, y: min(max(fraction, 0), 1))
+    }
+
+    private func revealInHorizontalScrollView(_ marker: UIView, inside transcript: UIScrollView) {
+        var ancestor = marker.superview
+        while let view = ancestor, view !== transcript {
+            if let scroll = view as? UIScrollView, scroll.contentSize.width > scroll.bounds.width {
+                let rect = marker.convert(marker.bounds, to: scroll)
+                scroll.scrollRectToVisible(rect.insetBy(dx: -scroll.bounds.width / 3, dy: 0), animated: false)
+                return
+            }
+            ancestor = view.superview
+        }
+    }
+
     func stopMomentum() {
         scrollView?.stopScrollingAndZooming()
     }
@@ -635,6 +737,7 @@ final class ChatScrollPositionController {
     }
 
     func cancelPreservation() {
+        preservationGeneration &+= 1
         mode = .prepend
         hasPrependCapture = false
         contentSizeObservation = nil
@@ -729,8 +832,8 @@ final class ChatScrollPositionController {
         guard let baselineContentHeight, var baselineOffsetY else { return nil }
 
         switch reflowPlace {
-        case .top?:
-            baselineOffsetY = -scrollView.adjustedContentInset.top
+        case .offsetFromTop(let offset)?:
+            baselineOffsetY = offset - scrollView.adjustedContentInset.top
         case .row(let anchor)?:
             guard let frame = rowFrames[anchor.id] else { return nil }
             baselineOffsetY = ChatScrollPolicy.reflowReadingLineY(anchor: anchor, newFrame: frame)

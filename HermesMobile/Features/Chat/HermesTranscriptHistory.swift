@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 struct HermesTranscriptHistory: Equatable {
     private(set) var rows: [BotJSON] = []
@@ -65,6 +66,260 @@ struct HermesTranscriptHistory: Equatable {
     static func id(_ row: BotJSON) -> Int? { row["id"].integer }
 }
 
+@MainActor @Observable final class HermesPromptJump {
+    struct Source: Hashable {
+        let owner: ObjectIdentifier
+        let generation: Int
+        let key: String
+        let profile: String
+    }
+
+    struct Timeline {
+        let source: Source
+        let prompts: [HermesPrompt]
+    }
+
+    struct Page: Identifiable {
+        enum Continuation {
+            case prompt(HermesPromptWindow.Start)
+            case search(EarlierMessage)
+        }
+
+        let id = UUID()
+        let reader = TranscriptReader()
+        let source: Source
+        let date: Date?
+        var next: Continuation?
+        let trailingCalls: HermesTranscriptProjection.Calls
+        let messages: [ChatMessage]
+        let rows: [TranscriptMessage]
+        let reasoning: [String?: [ReasoningGroup]]
+        let tools: [String?: [ToolCallGroup]]
+        let activityAnchorIDs: Set<String>
+        let compression: CompressionReferenceCard?
+
+        @MainActor init(_ raw: [BotJSON], source: Source, next: Continuation? = nil,
+                        precedingCalls: HermesTranscriptProjection.Calls = [:]) {
+            self.source = source
+            date = raw.first.flatMap(HermesPrompt.date)
+            self.next = next
+            var calls = precedingCalls
+            let projection = HermesTranscriptProjection.project(raw, root: source.key, carrying: &calls)
+            trailingCalls = calls
+            let messages = projection.messages.map(HermesChatTurnCoordinator.displayed)
+            self.messages = messages
+            let groups = ChatViewModel.reasoningDisplayGroups(messages: messages, archivedGroups: projection.reasoningGroups)
+            reasoning = Dictionary(grouping: groups, by: \.anchorMessageID)
+            tools = Dictionary(grouping: projection.toolCallGroups, by: \.anchorMessageID)
+            activityAnchorIDs = Set(groups.compactMap(\.anchorMessageID)).union(projection.toolCallGroups.compactMap(\.anchorMessageID))
+            let rows = ChatViewModel.transcriptMessages(from: messages, renderedActivityAnchorIDs: activityAnchorIDs)
+            self.rows = rows
+            compression = projection.compaction.map {
+                ChatViewModel.hermesCompressionReferenceCard($0, messages: messages, transcriptMessages: rows)
+            }
+        }
+    }
+
+    struct Scroll: Equatable {
+        let source: Source
+        let rowID: Int
+        let revision: Int
+    }
+
+    private let engine: HermesConversation
+    @ObservationIgnored private weak var chat: ChatViewModel?
+    @ObservationIgnored private var revision = 0
+    private var opened: Page?
+    private(set) var pendingScroll: Scroll?
+    private(set) var isAvailable = true
+
+    init(engine: HermesConversation, chat: ChatViewModel) {
+        self.engine = engine
+        self.chat = chat
+    }
+
+    var source: Source? {
+        guard chat?.isViewingCachedData == false, engine.isActive, engine.connectionState == .connected,
+              let key = engine.storedKey else { return nil }
+        return Source(owner: ObjectIdentifier(engine), generation: engine.generation, key: key, profile: engine.target.profile)
+    }
+
+    var page: Page? {
+        guard let opened, opened.source == source else { return nil }
+        return opened
+    }
+
+    static func message(for error: Error) -> String {
+        switch error {
+        case HermesPromptReadError.missing: String(localized: "This prompt is no longer in the chat.")
+        case HermesPromptReadError.unavailable: String(localized: "Could Not Load Prompts")
+        default: String(localized: "Could Not Load Messages")
+        }
+    }
+
+    func timeline(for source: Source) async throws -> Timeline {
+        var prompts: [HermesPrompt] = []
+        var seen = Set<Int>()
+        var cursors = Set<Int>()
+        var after = 0
+        while true {
+            guard cursors.insert(after).inserted else { throw BotFailure.unsupported }
+            let page = try await read(from: source) {
+                try await engine.wire.sessionTimeline(source.key, profile: source.profile, after: after)
+            }
+            prompts.append(contentsOf: page.entries.filter { seen.insert($0.id).inserted })
+            guard let cursor = page.nextCursor else { break }
+            after = cursor
+        }
+        return Timeline(source: source, prompts: prompts.reversed())
+    }
+
+    func select(_ prompt: HermesPrompt, in timeline: Timeline) async throws {
+        guard !Task.isCancelled, source == timeline.source else { throw CancellationError() }
+        cancelNavigation()
+        if renderID(for: prompt.id) != nil {
+            opened = nil
+            chat?.followLatch = .init(isFollowing: false)
+            pendingScroll = Scroll(source: timeline.source, rowID: prompt.id, revision: revision)
+        } else {
+            try await showPage(startingAt: .prompt(prompt.id), source: timeline.source)
+        }
+    }
+
+    func takeScroll(_ request: Scroll) -> String? {
+        guard !Task.isCancelled, pendingScroll == request else { return nil }
+        pendingScroll = nil
+        guard request.source == source else { return nil }
+        return renderID(for: request.rowID)
+    }
+
+    private func renderID(for rowID: Int) -> String? {
+        chat?.displayedTranscriptMessages.first { $0.message.role == "user" && $0.message.rowID == rowID }?.renderID
+    }
+
+    struct EarlierMessage: Equatable {
+        let source: Source
+        let rowID: Int
+        let offset: Int
+    }
+
+    func earlierRows(from source: Source, offset: Int) async throws -> [BotJSON] {
+        try await read(from: source) {
+            guard let rows = try await engine.wire.sessionMessages(source.key, profile: source.profile, offset: offset)
+            else { throw HermesPromptReadError.missing }
+            return rows
+        }
+    }
+
+    func select(_ message: EarlierMessage) async throws -> String {
+        guard !Task.isCancelled, source == message.source else { throw CancellationError() }
+        cancelNavigation()
+        guard let page = try await searchPage(at: message) else { throw HermesPromptReadError.missing }
+        guard let match = page.rows.first(where: { $0.message.rowID == message.rowID }) else { throw HermesPromptReadError.missing }
+        opened = page
+        return match.renderID
+    }
+
+    func advance(from page: Page) async throws {
+        guard self.page?.id == page.id, let next = page.next, !Task.isCancelled else { throw CancellationError() }
+        cancelNavigation()
+        switch next {
+        case .prompt(let start):
+            try await showPage(startingAt: start, source: page.source, precedingCalls: page.trailingCalls)
+        case .search(let anchor):
+            if let next = try await searchPage(at: anchor, following: page) {
+                opened = next
+            } else {
+                opened?.next = nil
+            }
+        }
+    }
+
+    func locate(_ anchor: EarlierMessage) async throws -> (rows: [BotJSON], index: Int, offset: Int)? {
+        let size = HermesREST.transcriptPageSize
+        let stride = size / 2
+        var offset = max(0, anchor.offset - stride)
+        var oldest = offset, newest = offset
+        var olderDone = false, prefersOlder = true
+        var seen = Set<Int>()
+        while true {
+            let rows = try await earlierRows(from: anchor.source, offset: offset)
+            if let index = rows.firstIndex(where: { HermesTranscriptHistory.id($0) == anchor.rowID }) {
+                return (rows, index, offset)
+            }
+            if offset == oldest {
+                let first = rows.compactMap(HermesTranscriptHistory.id).first
+                olderDone = rows.count < size || first.map { !seen.insert($0).inserted } ?? true
+            }
+            let canOlder = !olderDone, canNewer = newest > 0
+            guard canOlder || canNewer else { return nil }
+            if canOlder, prefersOlder || !canNewer {
+                oldest += stride
+                offset = oldest
+            } else {
+                newest -= min(stride, newest)
+                offset = newest
+            }
+            prefersOlder.toggle()
+        }
+    }
+
+    private func searchPage(at anchor: EarlierMessage, following previous: Page? = nil) async throws -> Page? {
+        guard var (rows, index, offset) = try await locate(anchor) else { throw HermesPromptReadError.missing }
+        while previous != nil, index == rows.count - 1 {
+            guard offset > 0 else { return nil }
+            offset -= min(HermesREST.transcriptPageSize / 2, offset)
+            rows = try await earlierRows(from: anchor.source, offset: offset)
+            guard let found = rows.firstIndex(where: { HermesTranscriptHistory.id($0) == anchor.rowID })
+            else { throw HermesPromptReadError.missing }
+            index = found
+        }
+        let window = previous == nil ? rows[...] : rows[(index + 1)...]
+        let next = offset > 0 ? window.last.flatMap(HermesTranscriptHistory.id).map {
+            Page.Continuation.search(EarlierMessage(source: anchor.source, rowID: $0, offset: offset))
+        } : nil
+        return Page(Array(window), source: anchor.source, next: next, precedingCalls: previous?.trailingCalls ?? [:])
+    }
+
+    func cancelNavigation() {
+        revision &+= 1
+        pendingScroll = nil
+    }
+
+    func backToLatest() {
+        cancelNavigation()
+        guard opened != nil else { return }
+        opened = nil
+        chat?.followLatch = .init()
+    }
+
+    private func showPage(startingAt start: HermesPromptWindow.Start, source: Source,
+                          precedingCalls: HermesTranscriptProjection.Calls = [:]) async throws {
+        let window = try await read(from: source) {
+            try await engine.wire.promptWindow(source.key, profile: source.profile, start: start)
+        }
+        guard !window.rows.isEmpty else {
+            opened?.next = nil
+            return
+        }
+        let page = Page(window.rows, source: source, next: window.next.map(Page.Continuation.prompt),
+                        precedingCalls: precedingCalls)
+        if case .prompt(let id) = start, page.rows.first?.message.rowID != id { throw HermesPromptReadError.missing }
+        opened = page
+    }
+
+    private func read<T>(from owner: Source, _ fetch: () async throws -> T) async throws -> T {
+        guard !Task.isCancelled, owner == source else { throw CancellationError() }
+        let request = revision
+        let result: Result<T, Error>
+        do { result = .success(try await fetch()) }
+        catch { result = .failure(error) }
+        guard !Task.isCancelled, owner == source, request == revision else { throw CancellationError() }
+        if case .failure(HermesPromptReadError.unavailable) = result { isAvailable = false }
+        return try result.get()
+    }
+}
+
 enum HermesNewestCoverage: Equatable {
     case all
     case from(rowIDs: [Int])
@@ -116,6 +371,8 @@ struct HermesCompaction: Equatable {
 }
 
 enum HermesTranscriptProjection {
+    typealias Calls = [String: (name: String?, args: [String: JSONValue]?)]
+
     struct Result: Equatable {
         var messages: [ChatMessage] = []
         var toolCallGroups: [ToolCallGroup] = []
@@ -124,11 +381,16 @@ enum HermesTranscriptProjection {
     }
 
     static func project(_ rows: [BotJSON], root: String) -> Result {
+        var calls = Calls()
+        return project(rows, root: root, carrying: &calls)
+    }
+
+    static func project(_ rows: [BotJSON], root: String, carrying trailingCalls: inout Calls) -> Result {
         var result = Result()
         var tools: [ToolCall] = []
         var reasoning: [String] = []
         var pendingStart: Int?
-        var calls: [String: (name: String?, args: [String: JSONValue]?)] = [:]
+        var calls = trailingCalls
         var unanchoredTools = 0
         var unanchoredReasoning = 0
 
@@ -183,10 +445,12 @@ enum HermesTranscriptProjection {
                 ))
             case "assistant", "user":
                 flushRound()
+                trailingCalls.removeAll(keepingCapacity: true)
                 if role == "assistant" {
                     for call in row["tool_calls"].list ?? [] {
                         guard let id = call["id"].text ?? call["call_id"].text else { continue }
                         calls[id] = (toolName(call, labels: row["tool_call_labels"][id]), arguments(call["function"]["arguments"]))
+                        trailingCalls[id] = calls[id]
                     }
                     let thought = row["display_reasoning"].text ?? row["reasoning"].text ?? row["reasoning_content"].text
                     if let thought, !thought.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

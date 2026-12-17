@@ -20,6 +20,28 @@ import Observation
         super.tearDown()
     }
 
+    func testFoldingDuringTheFirstPageKeepsTheReplacementListLive() async {
+        let wire = HermesSessionListWire()
+        wire.pages["default"] = [0: HermesSessionPage(rows: [HermesSessionRow(id: "trail")])]
+        wire.holdsPages = true
+        let list = makeList(wire)
+        let compact = UUID(), split = UUID()
+        let loading = list.listReaders.enter(compact) { await list.openHermes() }
+        await waitUntil("the first page is in flight") { !wire.pageReads.isEmpty }
+        let replacement = list.listReaders.enter(split) { await list.openHermes() }
+        list.listReaders.leave(compact) { list.closeHermes() }
+
+        wire.holdsPages = false
+        wire.release()
+        await loading.value
+        await replacement.value
+        XCTAssertEqual(list.sessions.map(\.sessionId), ["trail"])
+        XCTAssertTrue(list.isHermesLive)
+
+        list.listReaders.leave(split) { list.closeHermes() }
+        XCTAssertFalse(list.isHermesConnected)
+    }
+
     func testOrdinaryAndScheduledPagesStartTogetherAndCancelWithTheirOwner() async {
         let wire = HermesSessionListWire()
         wire.holdsPages = true
@@ -118,6 +140,31 @@ import Observation
         XCTAssertFalse(list.hasMoreScheduledSessions)
         XCTAssertEqual(list.scheduledSessionGroups(searchText: "", selectedProjectID: nil).totalScheduledCount, 107)
         XCTAssertEqual(list.sessions.count, 101)
+    }
+
+    func testFilteredScheduledSessionsKeepOlderMatchesReachable() async {
+        let wire = HermesSessionListWire()
+        let first = (0..<100).map { HermesSessionRow(id: "job-\($0)", source: "cron") }
+        let older = HermesSessionRow(id: "older", unread: true, source: "cron")
+        wire.projectTree = launchLane(sessionIDs: ["job-0", "older"])
+        wire.scheduledPages["default"] = [0: HermesSessionPage(rows: first, total: 101),
+                                          100: HermesSessionPage(rows: [older], total: 101)]
+        let list = makeList(wire)
+        defer { list.closeHermes() }
+        await list.openHermes()
+
+        let project = list.scheduledSessionGroups(searchText: "", selectedProjectID: "p_1")
+        XCTAssertEqual(project.totalScheduledCount, 1)
+        XCTAssertTrue(project.hasAdditionalScheduledSessions)
+        let unread = list.scheduledSessionGroups(searchText: "", selectedProjectID: nil, statusFilter: .unread)
+        XCTAssertTrue(unread.showsDisclosure(isSearchActive: false))
+        XCTAssertTrue(unread.hasAdditionalScheduledSessions)
+
+        await list.loadMoreHermesScheduledSessions()
+        let allPages = list.scheduledSessionGroups(searchText: "", selectedProjectID: "p_1", statusFilter: .unread)
+        XCTAssertEqual(allPages.scheduledPreview.compactMap(\.sessionId), ["older"])
+        XCTAssertEqual(allPages.totalScheduledCount, 1)
+        XCTAssertFalse(allPages.hasAdditionalScheduledSessions)
     }
 
     func testAFailedListReadDuringScheduledLoadMoreLeavesItUsable() async throws {
@@ -1203,7 +1250,7 @@ import Observation
     func testTheStatusFiltersKeepOnlyMatchingRowsInTheLane() async {
         let wire = HermesSessionListWire()
         wire.pages["default"] = [0: page([
-            HermesSessionRow(id: "a", lastActive: 5, unread: true), HermesSessionRow(id: "b", lastActive: 4, unread: false),
+            HermesSessionRow(id: "a", lastActive: 5, pinned: true, unread: true), HermesSessionRow(id: "b", lastActive: 4, unread: false),
             HermesSessionRow(id: "c", lastActive: 3, unread: true), HermesSessionRow(id: "tip", lastActive: 2, lineageRootID: "root"),
         ])]
         wire.projectTree = launchLane(sessionIDs: ["a", "b", "tip"])
@@ -1218,6 +1265,7 @@ import Observation
 
         XCTAssertEqual(ids(.unread), ["a"], "c is unread but outside the lane")
         XCTAssertEqual(ids(.working), ["b"])
+        XCTAssertEqual(ids(.pinned), ["a"])
         XCTAssertEqual(ids(.draft, drafts: [.init(profile: "default", key: "root"), .init(profile: "research", key: "a")]), ["tip"])
         XCTAssertEqual(ids(.all), ["a", "b", "tip"])
     }
@@ -1389,7 +1437,7 @@ import Observation
             HermesSessionSearchResult(row: HermesSessionRow(id: "old", title: "Old chat", lastActive: 1, profile: "default",
                                                             lineageRootID: "old"), snippet: "the >>>nimbus<<< cluster"),
             HermesSessionSearchResult(row: HermesSessionRow(id: "tip", title: "Deploy notes", profile: "default", lineageRootID: "root"),
-                                      snippet: ">>>Nimbus<<< rollout"),
+                                      snippet: ">>>Nimbus<<< rollout", role: "user"),
             HermesSessionSearchResult(row: HermesSessionRow(id: "plan", title: "Nimbus plan", profile: "default", lineageRootID: "plan"))
         ]
         let list = makeList(wire)
@@ -1407,6 +1455,8 @@ import Observation
         XCTAssertEqual(tip.pinned, true)
         XCTAssertTrue(list.isUnread(tip))
         XCTAssertEqual(list.searchExcerpt(for: tip, searchText: "Nimbus")?.text, "Nimbus rollout")
+        XCTAssertEqual(list.searchExcerpt(for: tip, searchText: "Nimbus")?.isFromUser, true)
+        XCTAssertEqual(list.searchExcerpt(for: tip, searchText: "Nimbus")?.searchTerm, "Nimbus")
         XCTAssertEqual(list.searchExcerpt(for: shown[1], searchText: "Nimbus")?.text, "the nimbus cluster")
         XCTAssertNil(list.searchExcerpt(for: shown[0], searchText: "Nimbus"), "an id or title match has no excerpt")
         XCTAssertNil(list.searchExcerpt(for: tip, searchText: "rollout"), "another screen's query shows none")
@@ -1553,6 +1603,43 @@ import Observation
         await other.value
     }
 
+    func testAnEarlierReplyCannotReplaceANewSearchForTheSameWords() async {
+        let wire = HermesSessionListWire()
+        wire.searchResults = [HermesSessionSearchResult(row: HermesSessionRow(id: "old", title: "First", profile: "default"))]
+        let list = makeList(wire)
+        await list.openHermes()
+        wire.holdsSearch = true
+        let first = Task { await list.searchSessions(query: "trail", debounceNanoseconds: 0) }
+        await waitUntil("search parked") { wire.searches.count == 1 }
+        XCTAssertEqual(list.searchStatus(for: "trail"), .searching)
+
+        await list.searchSessions(query: "")
+        wire.holdsSearch = false
+        wire.searchResults = [HermesSessionSearchResult(row: HermesSessionRow(id: "current", title: "Second", profile: "default"))]
+        await list.searchSessions(query: "trail", debounceNanoseconds: 0)
+        wire.release()
+        await first.value
+
+        XCTAssertNil(list.searchStatus(for: "trail"))
+        XCTAssertEqual(list.visibleSessions(searchText: "trail", selectedProjectID: nil).compactMap(\.sessionId), ["current"])
+    }
+
+    func testRetryingAFailedSearchClearsTheFailure() async {
+        let wire = HermesSessionListWire()
+        wire.searchResults = [HermesSessionSearchResult(row: HermesSessionRow(id: "found", title: "Trail", profile: "default"))]
+        wire.searchFailure = BotFailure.rejected(500)
+        let list = makeList(wire)
+        await list.openHermes()
+
+        await list.searchSessions(query: "trail", debounceNanoseconds: 0)
+        XCTAssertEqual(list.searchStatus(for: "trail"), .failed)
+
+        wire.searchFailure = nil
+        await list.searchSessions(query: "trail", debounceNanoseconds: 0)
+        XCTAssertNil(list.searchStatus(for: "trail"))
+        XCTAssertEqual(list.visibleSessions(searchText: "trail", selectedProjectID: nil).compactMap(\.sessionId), ["found"])
+    }
+
     func testAWriteConfirmedDuringARepeatedSearchIsNotUndoneByItsAnswer() async throws {
         let wire = HermesSessionListWire()
         wire.searchResults = ["gone", "kept"].map { HermesSessionSearchResult(row: HermesSessionRow(id: $0, title: "Old \($0)", profile: "default")) }
@@ -1650,6 +1737,7 @@ import Observation
     private(set) var scheduledReads: [(profile: String, offset: Int)] = []
     private(set) var scheduledSearches: [(query: String, profile: String)] = []
     var searchResults: [HermesSessionSearchResult] = []
+    var searchFailure: Error?
     var holdsSearch = false
     var holdsConnect = false
     var connectFailure: Error?
@@ -1770,6 +1858,7 @@ import Observation
     func searchSessions(query: String, profile: String, limit: Int) async throws -> [HermesSessionSearchResult] {
         guard attached else { throw BotFailure.stale }
         searches.append((query, profile))
+        if let searchFailure { throw searchFailure }
         let reply = searchResults
         if holdsSearch { await withCheckedContinuation { held.append($0) } }
         return reply

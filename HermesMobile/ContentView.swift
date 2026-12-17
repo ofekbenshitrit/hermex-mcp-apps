@@ -12,6 +12,11 @@ struct ContentView: View {
 
     var body: some View {
         content
+            .environment(\.openBotMatch, { destination in
+                guard case .loggedIn(let server) = authManager.state, server == destination.server else { return }
+                _ = pendingLinks.route(destination, state: authManager.state, servers: authManager.servers,
+                                       isBotModeEnabled: isBotModeEnabled)
+            })
             .moveToHermesNotices(authManager)
             .onOpenURL(perform: handleOpenURL)
             .task {
@@ -99,7 +104,8 @@ struct ContentView: View {
                              pendingSessionDestination: $pendingLinks.hermesSession,
                              pendingNewChat: $pendingLinks.hermesNewChat, pendingUsage: $pendingLinks.hermesUsage,
                              pendingShare: shares.offered(to: server), claimShare: { shares.claim($0) },
-                             didRouteShare: consumePendingSharedImport, didDeclineShare: releasePendingSharedImport,
+                             didRouteShare: consumePendingSharedImport, didDiscardShare: discardPendingSharedImport,
+                             didDeclineShare: releasePendingSharedImport,
                              didAbandonShare: { shares.abandon($0) }, shortcutReview: shortcutReview)
                 .id(server)
         case .loggedOut(let server):
@@ -255,6 +261,11 @@ struct ContentView: View {
                        servers: authManager.servers)
     }
 
+    private func discardPendingSharedImport(_ reservation: SharedImportReservation) {
+        shares.discard(reservation, in: HermesShareDraft.containerURL(), active: authManager.state.server,
+                       servers: authManager.servers)
+    }
+
     private func openNextSharedImport() {
         shares.openNext(in: HermesShareDraft.containerURL(), active: authManager.state.server, servers: authManager.servers)
     }
@@ -301,6 +312,11 @@ struct SharedImportQueue {
     mutating func consume(_ reservation: SharedImportReservation, in directory: URL?, active: URL?,
                           servers: [ServerAccount]) {
         hasRouted = true
+        discard(reservation, in: directory, active: active, servers: servers)
+    }
+
+    mutating func discard(_ reservation: SharedImportReservation, in directory: URL?, active: URL?,
+                          servers: [ServerAccount]) {
         settle(reservation)
         guard let directory else { return }
         do {
@@ -539,6 +555,7 @@ struct HermesServerHome: View {
     let pendingShare: SharedImportReservation?
     let claimShare: (SharedImportReservation) -> Bool
     let didRouteShare: (SharedImportReservation) -> Void
+    let didDiscardShare: (SharedImportReservation) -> Void
     let didDeclineShare: (SharedImportReservation) -> Void
     let didAbandonShare: (SharedImportReservation) -> Void
     let shortcutReview: ShortcutTextReview
@@ -554,6 +571,7 @@ struct HermesServerHome: View {
          pendingUsage: Binding<HermesUsageDestination?> = .constant(nil),
          pendingShare: SharedImportReservation?, claimShare: @escaping (SharedImportReservation) -> Bool,
          didRouteShare: @escaping (SharedImportReservation) -> Void,
+         didDiscardShare: @escaping (SharedImportReservation) -> Void,
          didDeclineShare: @escaping (SharedImportReservation) -> Void,
          didAbandonShare: @escaping (SharedImportReservation) -> Void,
          shortcutReview: ShortcutTextReview = ShortcutTextReview()) {
@@ -566,6 +584,7 @@ struct HermesServerHome: View {
         self.pendingShare = pendingShare
         self.claimShare = claimShare
         self.didRouteShare = didRouteShare
+        self.didDiscardShare = didDiscardShare
         self.didDeclineShare = didDeclineShare
         self.didAbandonShare = didAbandonShare
         self.shortcutReview = shortcutReview
@@ -601,6 +620,7 @@ struct HermesServerHome: View {
             }
         }
         .onChange(of: usesSplit, initial: true) { settings = settings?.afterWidthChange(usesSplit: usesSplit) }
+        .onChange(of: usesSplit) { if tab == .bots { inbox.selectedRoomReader?.homeLayoutWillChange() } }
         .modifier(HermesUpdateSignInModifier { authManager.hermesSignInRejected(server: server) })
         .onChange(of: tab) {
             readConnection()
@@ -614,7 +634,14 @@ struct HermesServerHome: View {
             if pendingShare != nil { tab = .sessions; settings = nil; isPresentingAddServer = false }
         }
         .onChange(of: pendingBotDestination, initial: true) {
-            if pendingBotDestination != nil { tab = .bots; settings = nil }
+            guard let destination = pendingBotDestination else { return }
+            if let sessions, let excerpt = destination.searchMatch?.excerpt,
+               destination.server == server, destination.connectionID == sessions.entry.connection.id {
+                sessions.navigation.searchText = excerpt.query
+                sessions.navigation.isSearchExpanded = true
+            }
+            tab = .bots
+            settings = nil
         }
         .onChange(of: pendingSessionDestination, initial: true) {
             guard pendingSessionDestination != nil else { return }
@@ -657,7 +684,8 @@ struct HermesServerHome: View {
                                       pendingLink: $pendingSessionDestination, pendingNewChat: $pendingNewChat,
                                       pendingUsage: $pendingUsage,
                                       pendingShare: pendingShare, claimShare: claimShare,
-                                      didRouteShare: didRouteShare, didDeclineShare: didDeclineShare,
+                                      didRouteShare: didRouteShare, didDiscardShare: didDiscardShare,
+                                      didDeclineShare: didDeclineShare,
                                       didAbandonShare: didAbandonShare,
                                       shareBots: HermesShareBots(inbox: inbox, openBotChat: { profile in
                                           pendingBotDestination = BotDestination(

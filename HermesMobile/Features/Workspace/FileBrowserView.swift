@@ -1,11 +1,19 @@
 import SwiftUI
 
 struct FileBrowserView: View {
+    private enum Scope { case chat, workspace }
+
     let onAPIError: (Error) -> Void
     let onAddToPrompt: ((String) -> Void)?
+    let onMentionFile: ((WorkspaceFileMention) -> Void)?
+    let onReturnToChat: (() -> Void)?
+    @AppStorage(AppHaptics.isEnabledKey) private var isHapticsEnabled = true
 
     private let files: (any WorkspaceFileClient)?
     private let search: FileWorkspaceSearch?
+    private let chatOutputs: ChatOutputsView?
+    @State private var scope = Scope.chat
+    @State private var hasOpenedWorkspace = false
     @State private var viewModel: FileBrowserViewModel
     @State private var searchText = ""
     @State private var searchAttempt = 0
@@ -15,34 +23,61 @@ struct FileBrowserView: View {
     init(
         files: (any WorkspaceFileClient)?,
         search: FileWorkspaceSearch? = nil,
+        chatOutputs: ChatOutputsView? = nil,
         onAPIError: @escaping (Error) -> Void,
-        onAddToPrompt: ((String) -> Void)? = nil
+        onAddToPrompt: ((String) -> Void)? = nil,
+        onMentionFile: ((WorkspaceFileMention) -> Void)? = nil,
+        onReturnToChat: (() -> Void)? = nil
     ) {
         self.files = files
         self.search = search
+        self.chatOutputs = chatOutputs
         self.onAPIError = onAPIError
         self.onAddToPrompt = onAddToPrompt
+        self.onMentionFile = onMentionFile
+        self.onReturnToChat = onReturnToChat
         _viewModel = State(initialValue: FileBrowserViewModel(files: files))
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            searchBar
-
-            content
-                .adaptiveReadableScrollContent(maxWidth: AdaptiveReadableContentWidth.workspace)
+            if chatOutputs != nil, files != nil {
+                Picker("Files", selection: $scope) {
+                    Text("This Chat").tag(Scope.chat)
+                    Text("Workspace").tag(Scope.workspace)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+            }
+            if let chatOutputs, files == nil || scope == .chat {
+                chatOutputs
+            } else {
+                workspace
+            }
         }
         .themedPageBackground()
+        .task(id: WorkspaceLoadKey(scope: files?.scope, requested: hasOpenedWorkspace)) {
+            guard hasOpenedWorkspace else { return }
+            await viewModel.switchWorkspace(to: files)
+            guard !Task.isCancelled else { return }
+            await viewModel.loadInitialRootIfNeeded()
+            guard !Task.isCancelled else { return }
+            handleLastError()
+        }
         .navigationTitle("Files")
         .onAppear { UsageReports.shared.record(.workspace) }
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $openedFile) { node in
             FilePreviewView(
-                files: files,
+                files: viewModel.files,
                 entry: node.entry,
                 prefetchedFile: openedFilePrefetch,
                 onAPIError: onAPIError,
-                onAddToPrompt: onAddToPrompt
+                onAddToPrompt: onAddToPrompt,
+                onMentionFile: mentionAction,
+                onReturnToChat: onReturnToChat
             )
             .id(node.id)
         }
@@ -51,11 +86,15 @@ struct FileBrowserView: View {
             openedFilePrefetch?.cancel()
             openedFilePrefetch = nil
         }
-        .task(id: files?.scope) {
-            await viewModel.switchWorkspace(to: files)
-            await viewModel.loadInitialRootIfNeeded()
-            handleLastError()
+    }
+
+    private var workspace: some View {
+        VStack(spacing: 0) {
+            searchBar
+            content
+                .adaptiveReadableScrollContent(maxWidth: AdaptiveReadableContentWidth.workspace)
         }
+        .onAppear { hasOpenedWorkspace = true }
         .task(id: WorkspaceSearchKey(query: searchText, scope: files?.scope, attempt: searchAttempt)) {
             await viewModel.searchWorkspace(searchText, in: files?.scope, using: search)
         }
@@ -104,6 +143,7 @@ struct FileBrowserView: View {
                 }
             }
             .listStyle(.plain)
+            .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 await viewModel.refresh()
                 handleLastError()
@@ -158,6 +198,34 @@ struct FileBrowserView: View {
             )
             .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
             .listRowSeparator(.hidden)
+            .contextMenu {
+                fileActions(path: item.node.path, canMention: item.node.canMention)
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                fileActions(path: item.node.path, canMention: item.node.canMention)
+            }
+        }
+    }
+
+    private var mentionAction: ((WorkspaceFileMention) -> Void)? {
+        guard viewModel.files?.scope == files?.scope, viewModel.files?.supportsFileMentions == true else { return nil }
+        return onMentionFile
+    }
+
+    @ViewBuilder
+    private func fileActions(path: String, canMention: Bool) -> some View {
+        if canMention, let onMentionFile = mentionAction, let mention = WorkspaceFileMention(path: path) {
+            Button("Mention in Chat", systemImage: "at") {
+                if mentionAction != nil { onMentionFile(mention) }
+            }
+            .tint(.swipeBackground(.appAccent))
+        }
+        if let copyablePath = FilePreviewViewModel.copyablePath(path) {
+            Button("Copy Path", systemImage: "link") {
+                UIPasteboard.general.string = copyablePath
+                ChatHaptics.copied(isEnabled: isHapticsEnabled)
+            }
+            .tint(.swipeBackground(.systemGray))
         }
     }
 
@@ -171,17 +239,18 @@ struct FileBrowserView: View {
                     .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
                     .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                     .listRowSeparator(.hidden)
-            case .unavailable:
+            case .openFoldersOnly, .unavailable:
                 HStack(spacing: 12) {
-                    Label("Workspace search unavailable", systemImage: "exclamationmark.triangle")
+                    Label("Workspace search unavailable", systemImage: state == .openFoldersOnly ? "magnifyingglass" : "exclamationmark.triangle")
                         .font(AppFont.footnote())
                         .foregroundStyle(.appSecondary)
 
-                    Spacer(minLength: 0)
-
-                    Button("Try Again") { searchAttempt += 1 }
-                        .font(AppFont.footnote(weight: .semibold))
-                        .buttonStyle(.borderless)
+                    if state == .unavailable {
+                        Spacer(minLength: 0)
+                        Button("Try Again") { searchAttempt += 1 }
+                            .font(AppFont.footnote(weight: .semibold))
+                            .buttonStyle(.borderless)
+                    }
                 }
                 .frame(minHeight: 42)
                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
@@ -191,6 +260,10 @@ struct FileBrowserView: View {
                     WorkspaceSearchRowView(match: match) { open(match) }
                         .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
                         .listRowSeparator(.hidden)
+                        .contextMenu { fileActions(path: match.path, canMention: !match.isDirectory) }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            fileActions(path: match.path, canMention: !match.isDirectory)
+                        }
                 }
             }
         } header: {
@@ -207,11 +280,12 @@ struct FileBrowserView: View {
     private var searchBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(AppFont.caption())
+                .font(AppFont.subheadline(weight: .medium))
                 .foregroundStyle(.appSecondary)
+                .accessibilityHidden(true)
 
             TextField("Search files", text: $searchText)
-                .font(AppFont.subheadline())
+                .font(AppFont.body())
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
 
@@ -220,16 +294,19 @@ struct FileBrowserView: View {
                     searchText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(AppFont.caption())
+                        .font(AppFont.body())
                         .foregroundStyle(.appSecondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear file search")
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 40)
-        .background(Color(.appFillTertiary).opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.leading, 14)
+        .padding(.trailing, searchText.isEmpty ? 14 : 2)
+        .frame(minHeight: 46)
+        .background(Color(.appText).opacity(0.065), in: Capsule())
         .padding(.horizontal)
         .padding(.vertical, 10)
         .background(Color(.appCanvas))
@@ -265,6 +342,16 @@ struct FileBrowserView: View {
     }
 }
 
+private struct WorkspaceLoadKey: Equatable {
+    let scope: String?
+    let requested: Bool
+}
+
+
+private extension FileTreeNode {
+    var canMention: Bool { !isDirectory && !isSymlink && entry.targetOutsideWorkspace != true }
+}
+
 private struct WorkspaceSearchKey: Equatable {
     let query: String
     let scope: String?
@@ -272,6 +359,7 @@ private struct WorkspaceSearchKey: Equatable {
 }
 
 private struct WorkspaceSearchRowView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let match: ComposerFilePathSearch.Match
     let onTap: () -> Void
 
@@ -283,20 +371,20 @@ private struct WorkspaceSearchRowView: View {
                 FileIcon.resolve(match.name).image
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 17, height: 17)
+                    .frame(width: 19, height: 19)
                     .frame(width: 22)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(match.name)
-                        .font(AppFont.subheadline(weight: .medium))
-                        .foregroundStyle(.appSecondary)
-                        .lineLimit(1)
+                        .font(AppFont.callout(weight: .medium))
+                        .foregroundStyle(.appPrimary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                         .truncationMode(.middle)
 
                     if !match.parentPath.isEmpty {
                         Text(match.parentPath)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.appTertiary)
+                            .font(AppFont.mono(style: .caption))
+                            .foregroundStyle(.appSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -307,7 +395,7 @@ private struct WorkspaceSearchRowView: View {
             .padding(.leading, 8)
             .padding(.trailing, 12)
             .padding(.vertical, 4)
-            .frame(minHeight: 42)
+            .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
         .buttonStyle(FileTreeRowButtonStyle(isSelected: false, onPressChanged: { _ in }))
@@ -317,6 +405,7 @@ private struct WorkspaceSearchRowView: View {
 }
 
 private struct FileTreeRowView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let item: VisibleFileTreeNode
     let isExpanded: Bool
     let isLoading: Bool
@@ -330,11 +419,11 @@ private struct FileTreeRowView: View {
 
     var body: some View {
         Button(action: onTap) {
-            HStack(spacing: 8) {
+            HStack(spacing: 9) {
                 if node.isDirectory {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.forward")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.appTertiary)
+                        .foregroundStyle(.appSecondary)
                         .frame(width: 12)
                 } else {
                     Color.clear.frame(width: 12, height: 1)
@@ -344,18 +433,18 @@ private struct FileTreeRowView: View {
                     .frame(width: 22)
 
                 Text(node.name)
-                    .font(AppFont.subheadline(weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected || node.isDirectory ? .appPrimary : .appSecondary)
-                    .lineLimit(1)
+                    .font(AppFont.callout(weight: isSelected || node.isDirectory ? .semibold : .regular))
+                    .foregroundStyle(.appPrimary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                     .truncationMode(.middle)
 
                 Spacer(minLength: 8)
 
                 trailingAccessory
             }
-            .padding(.leading, 8 + CGFloat(item.depth) * 18)
+            .padding(.leading, 8 + CGFloat(min(item.depth, dynamicTypeSize.isAccessibilitySize ? 3 : 7)) * 16)
             .padding(.trailing, 12)
-            .frame(minHeight: 42)
+            .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
         .buttonStyle(FileTreeRowButtonStyle(isSelected: isSelected, onPressChanged: { isPressed in
@@ -381,9 +470,12 @@ private struct FileTreeRowView: View {
                     .foregroundStyle(.orange)
             } else if let childCount {
                 Text(childCount, format: .number)
-                    .font(AppFont.caption2(weight: .medium))
-                    .foregroundStyle(.appTertiary)
+                    .font(AppFont.caption(weight: .medium))
+                    .foregroundStyle(.appSecondary)
                     .monospacedDigit()
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color(.appText).opacity(0.065), in: Capsule())
             }
         }
     }
@@ -391,14 +483,14 @@ private struct FileTreeRowView: View {
     @ViewBuilder
     private var icon: some View {
         if node.isDirectory || node.isSymlink {
-            Image(systemName: node.isSymlink ? "link" : "folder")
-                .font(.system(size: 17))
-                .foregroundStyle(Color(uiColor: .systemGray))
+            Image(systemName: node.isSymlink ? "link" : isExpanded ? "folder.fill" : "folder")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(isExpanded ? Color.accentColor : Color(.appTextSecondary))
         } else {
             FileIcon.resolve(node.name).image
                 .resizable()
                 .scaledToFit()
-                .frame(width: 17, height: 17)
+                .frame(width: 19, height: 19)
         }
     }
 

@@ -22,6 +22,7 @@ struct ComposerWorkspaceSelectorButton: View {
         .buttonStyle(.chatTactile(.compactControl))
         .disabled(isDisabled)
         .accessibilityLabel("Choose workspace path")
+        .accessibilityValue(title)
     }
 }
 
@@ -68,6 +69,7 @@ struct ComposerProfileSelectorMenu: View {
         .tint(color)
         .disabled(isDisabled)
         .accessibilityLabel("Choose profile")
+        .accessibilityValue(selectedProfileTitle)
     }
 
     func makeMenu() -> UIMenu {
@@ -99,8 +101,10 @@ struct ComposerProfileSelectorMenu: View {
     }
 }
 
-struct ComposerModelLabelButton: View {
-    let showsTitle: Bool
+enum ComposerModelLabelPresentation { case icon, resting, expanded }
+
+struct ComposerModelLabelButton<Shortcuts: View>: View {
+    let presentation: ComposerModelLabelPresentation
     let selection: ComposerModelEffortSelection
     let isDisabled: Bool
     let color: Color
@@ -108,6 +112,7 @@ struct ComposerModelLabelButton: View {
     let chevronFont: Font
     var promptCache: PromptCacheClock? = nil
     let onTap: () -> Void
+    @ViewBuilder let shortcuts: () -> Shortcuts
 
     var body: some View {
         PromptCacheTimeline(clock: promptCache) { cache in
@@ -115,23 +120,46 @@ struct ComposerModelLabelButton: View {
         }
     }
 
-    private func button(cache: PromptCacheState?) -> some View {
-        Button(action: onTap) {
-            HStack(spacing: 5) {
-                if ProviderGlyphKind.resolve(providerID: selection.modelProviderID) != nil {
-                    ProviderGlyph(providerID: selection.modelProviderID)
-                        .frame(width: 15, height: 15)
-                } else if !showsTitle {
-                    Image(systemName: "cpu")
-                        .font(controlFont)
-                }
+    private var hasProviderGlyph: Bool {
+        ProviderGlyphKind.resolve(providerID: selection.modelProviderID) != nil
+    }
 
-                if showsTitle {
-                    Text(selection.title)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .font(controlFont)
-                        .layoutPriority(1)
+    @ViewBuilder
+    private var providerIcon: some View {
+        if hasProviderGlyph {
+            ProviderGlyph(providerID: selection.modelProviderID)
+                .frame(width: 15, height: 15)
+        } else {
+            Image(systemName: "cpu")
+                .font(controlFont)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        }
+    }
+
+    private var modelLabel: some View {
+        HStack(spacing: 5) {
+            if hasProviderGlyph { providerIcon }
+            Text(verbatim: presentation == .expanded ? selection.title : selection.modelLabel)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .font(controlFont)
+                .layoutPriority(1)
+        }
+    }
+
+    private func button(cache: PromptCacheState?) -> some View {
+        Menu(content: shortcuts) {
+            HStack(spacing: 5) {
+                if presentation == .icon {
+                    providerIcon
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        modelLabel.fixedSize()
+                        Text(verbatim: selection.modelLabel)
+                            .font(controlFont)
+                            .fixedSize()
+                        providerIcon
+                    }
                 }
 
                 if let cache {
@@ -144,18 +172,80 @@ struct ComposerModelLabelButton: View {
                     .font(chevronFont)
             }
             .foregroundStyle(color)
-            .padding(.horizontal, ComposerInlineControlLabel.horizontalPadding)
-            .frame(minHeight: ComposerInlineControlLabel.minimumHeight)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 44, minHeight: ComposerInlineControlLabel.minimumHeight)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .contentShape(Rectangle())
             .transaction { transaction in
                 transaction.animation = nil
             }
+        } primaryAction: {
+            onTap()
         }
+        .menuIndicator(.hidden)
+        .menuOrder(.fixed)
         .buttonStyle(.chatTactile(.compactControl))
         .disabled(isDisabled)
         .accessibilityLabel(Text(verbatim: selection.accessibilityTitle))
-        .accessibilityValue(Text(verbatim: cache?.accessibilityValue ?? ""))
+        .accessibilityValue(Text(verbatim: [ModelDisplayNames.datePin(for: selection.model.id), cache?.accessibilityValue]
+            .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityHint(Text("Model settings"))
+    }
+}
+
+struct ComposerModelShortcuts: View {
+    let groups: [ModelCatalogGroup]
+    let favorites: [ModelCatalogOption]
+    let recents: [ModelCatalogOption]
+    let keyboardIsVisible: Bool
+    let onSelect: (ModelCatalogOption) -> Void
+
+    var body: some View {
+        let pinned = favorites.prefix(keyboardIsVisible ? 2 : 4)
+        let recent = recents.prefix(keyboardIsVisible ? 3 - pinned.count : 3)
+        if !pinned.isEmpty {
+            Section("Favorites") {
+                ForEach(pinned, id: \.favoriteKey, content: button)
+            }
+        }
+        if !recent.isEmpty {
+            Section("Recent") {
+                ForEach(recent, id: \.favoriteKey, content: button)
+            }
+        }
+    }
+
+    private func button(_ model: ModelCatalogOption) -> some View {
+        Button {
+            onSelect(model)
+        } label: {
+            Text(verbatim: ModelDisplayNames.displayLabel(for: model.id, displayName: model.displayName))
+            if let detail = groups.selectionDetail(for: model) {
+                Text(verbatim: detail)
+            }
+            let providerID = model.providerID ?? model.id.modelIDProviderPrefix
+            if let kind = ProviderGlyphKind.resolve(providerID: providerID),
+               let image = ProviderGlyphImageStore.image(for: kind) {
+                Image(uiImage: image.withRenderingMode(kind.usesOriginalColors ? .alwaysOriginal : .alwaysTemplate))
+            } else {
+                Image(systemName: "cpu")
+            }
+        }
+    }
+}
+
+extension Array where Element == ModelCatalogGroup {
+    func selectionDetail(for model: ModelCatalogOption) -> String? {
+        let provider = providerName(for: model)
+        guard let pin = ModelDisplayNames.datePin(for: model.id) else { return provider }
+        return [provider, pin].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    func providerName(for model: ModelCatalogOption) -> String? {
+        guard let provider = model.providerID ?? model.id.modelIDProviderPrefix else {
+            return first { $0.allModels.contains(model) }?.name
+        }
+        return first { $0.providerID == provider }?.name ?? provider
     }
 }
 
@@ -226,8 +316,11 @@ struct ComposerModelEffortSelection: Equatable, Sendable {
         return String(localized: "\(title) · sent as \(ReasoningEffortOption.title(for: lowered))")
     }
 
+    var modelLabel: String {
+        ModelDisplayNames.displayLabel(for: model.id, displayName: model.displayName)
+    }
+
     var title: String {
-        let modelLabel = ModelDisplayNames.displayLabel(for: model.id, displayName: model.displayName)
         guard committedEffort != nil, let effortTitle else { return modelLabel }
         return "\(modelLabel) · \(effortTitle)"
     }
@@ -235,7 +328,7 @@ struct ComposerModelEffortSelection: Equatable, Sendable {
     var accessibilityTitle: String {
         guard let effort = committedEffort, let lowered = loweredEffort else { return title }
         let picked = ReasoningEffortOption.title(for: effort), sent = ReasoningEffortOption.title(for: lowered)
-        return String(localized: "\(ModelDisplayNames.displayLabel(for: model.id, displayName: model.displayName)), \(picked) effort, sent as \(sent)")
+        return String(localized: "\(modelLabel), \(picked) effort, sent as \(sent)")
     }
 
     func replacingEffort(with level: String) -> Self {

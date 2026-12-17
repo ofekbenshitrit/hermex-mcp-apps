@@ -261,11 +261,16 @@ extension HermesAttemptRecord.Outcome {
     func respond(toRequest id: String, result: BotJSON, validateDispatch: (() throws -> Void)?) async throws
     func uploadImage(data: Data, filename: String, context: BotArtifactContext) async throws -> BotUploadedImage
     func artifactData(path: String, context: BotArtifactContext, limit: Int?) async throws -> Data
+    func mediaFile(path: String, context: BotArtifactContext,
+                   validate: @escaping @MainActor @Sendable () throws -> Void) throws -> HermesMediaFile
     func keepPlatformNote(profile: String) async
     func deleteProfile(_ name: String) async throws
     func currentProfile() async throws -> String
+    func sessionTimeline(_ key: String, profile: String, after: Int) async throws -> HermesPromptTimelinePage
+    func promptWindow(_ key: String, profile: String, start: HermesPromptWindow.Start) async throws -> HermesPromptWindow
     func sessionMessages(_ key: String, profile: String, offset: Int?) async throws -> [BotJSON]?
-    func speech(text: String, profile: String) async throws -> Data
+    var onSpeechInvalidated: (() -> Void)? { get set }
+    func speechSocket(profile: String) async throws -> any BotSocket
     func sessionPage(profile: String, offset: Int, archived: Bool) async throws -> HermesSessionPage
     func scheduledSessionPage(profile: String, offset: Int, archived: Bool) async throws -> HermesSessionPage
     func archivedSessionCount(profile: String) async throws -> Int
@@ -301,6 +306,11 @@ extension BotTransport {
         throw BotArtifactFailure.unavailable
     }
 
+    func mediaFile(path: String, context: BotArtifactContext,
+                   validate: @escaping @MainActor @Sendable () throws -> Void) throws -> HermesMediaFile {
+        throw BotArtifactFailure.unavailable
+    }
+
     func keepPlatformNote(profile: String) async {}
 
     func artifactData(path: String, context: BotArtifactContext) async throws -> Data {
@@ -315,11 +325,24 @@ extension BotTransport {
         throw BotFailure.unsupported
     }
 
+    func sessionTimeline(_ key: String, profile: String, after: Int) async throws -> HermesPromptTimelinePage {
+        throw BotFailure.unsupported
+    }
+
+    func promptWindow(_ key: String, profile: String, start: HermesPromptWindow.Start) async throws -> HermesPromptWindow {
+        throw BotFailure.unsupported
+    }
+
     func sessionMessages(_ key: String, profile: String, offset: Int?) async throws -> [BotJSON]? {
         throw BotFailure.unsupported
     }
 
-    func speech(text: String, profile: String) async throws -> Data {
+    var onSpeechInvalidated: (() -> Void)? {
+        get { nil }
+        set {}
+    }
+
+    func speechSocket(profile: String) async throws -> any BotSocket {
         throw BotFailure.unsupported
     }
 

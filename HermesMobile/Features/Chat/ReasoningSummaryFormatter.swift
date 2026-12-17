@@ -6,7 +6,12 @@ enum ReasoningSummaryFormatter {
     static let tailLimit = 2_000
 
     static func summary(for text: String) -> String {
-        oneLine(stripMarkup(text.prefix(scanLimit)))
+        let prefix = text.prefix(scanLimit)
+        if let first = prefix.split(maxSplits: 1, whereSeparator: \.isNewline).first,
+           let heading = boldHeading(first) {
+            return oneLine(stripInlineMarkup(heading))
+        }
+        return oneLine(stripMarkup(prefix))
     }
 
     static func latestThought(in text: String) -> String {
@@ -79,7 +84,7 @@ enum ReasoningSummaryFormatter {
         return nil
     }
 
-    private static func stripMarkup(_ text: Substring) -> String {
+    static func stripMarkup(_ text: Substring) -> String {
         text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             .map { stripInlineMarkup(stripLeadingMarkers($0)) }
             .joined(separator: "\n")

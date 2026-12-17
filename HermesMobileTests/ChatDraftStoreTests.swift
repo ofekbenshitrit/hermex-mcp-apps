@@ -35,6 +35,20 @@ final class ChatDraftStoreTests: XCTestCase {
         XCTAssertEqual(clearedWhileSending, submitted)
     }
 
+    func testRejectedSendKeepsRetypedTextButDoesNotRepeatUnclearedInput() {
+        let store = ChatDraftStore(persistence: RecordingChatDraftPersistence(), debounceDuration: .seconds(10))
+        let key = ChatDraftKey(serverID: "https://example.com", context: .session("chat"))
+        let message = ComposerDraftContent(text: "Again", quotes: [])
+        let retyped = store.resolveSubmission(submitted: message, current: message, didStart: false,
+                                              draftWasEdited: true, preserveRejectedSubmission: true, for: key)
+        XCTAssertEqual(retyped.text, "Again\n\nAgain")
+
+        let quoted = ComposerDraftContent(text: message.text, quotes: [ComposerQuote(text: "Quote")])
+        let retained = store.resolveConsumedInput(submitted: message, current: quoted, draftWasEdited: true,
+                                                  preserveRejectedSubmission: true, for: key)
+        XCTAssertEqual(retained, quoted)
+    }
+
     func testQuotesAreOrderedAndIsolatedByServerAndSession() async throws {
         let persistence = RecordingChatDraftPersistence()
         let store = ChatDraftStore(persistence: persistence, debounceDuration: .seconds(10))
@@ -1388,6 +1402,26 @@ final class ChatDraftStoreTests: XCTestCase {
         let keys = await store.hermesSessionDraftKeys(server: server, connectionID: connection)
 
         XCTAssertEqual(keys, [.init(profile: "default", key: "root"), .init(profile: "research", key: "other")])
+    }
+
+    func testSessionListSeesDraftAppearAndClearWhileChatStaysOpen() async {
+        let store = ChatDraftStore(persistence: RecordingChatDraftPersistence(), debounceDuration: .seconds(10))
+        let server = URL(string: "https://hermes.example")!
+        let connection = UUID()
+        let key = ChatDraftKey.hermesSession(server: server, connectionID: connection, profile: "default", key: "root")
+        let initial = store.sessionDraftRevision
+        store.setDraft("Plan", for: key)
+        let editing = store.sessionDraftRevision
+        XCTAssertNotEqual(editing, initial)
+        store.setDraft("Plan a route", for: key)
+        XCTAssertEqual(store.sessionDraftRevision, editing)
+        let visible = await store.hermesSessionDraftKeys(server: server, connectionID: connection)
+        XCTAssertEqual(visible, [.init(profile: "default", key: "root")])
+
+        store.clearDraft(for: key)
+        XCTAssertNotEqual(store.sessionDraftRevision, editing)
+        let remaining = await store.hermesSessionDraftKeys(server: server, connectionID: connection)
+        XCTAssertTrue(remaining.isEmpty)
     }
 
     private func temporaryDirectory() -> URL {

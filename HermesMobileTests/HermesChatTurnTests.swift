@@ -92,6 +92,32 @@ import SwiftUI
         XCTAssertNil(chat.model.activeStreamID)
     }
 
+    func testRecordedVisionToolCompletionKeepsTheImageItLookedAt() async throws {
+        let frames = try recorded("turn-vision-tool-frames")
+        let key = try XCTUnwrap(frames[0]["params"]["payload"]["stored_session_id"].text)
+        let runtime = try XCTUnwrap(frames[0]["params"]["session_id"].text)
+        let chat = await openChat(runtime: runtime, key: key, profile: "default")
+        let completion = try XCTUnwrap(frames.firstIndex { $0["params"]["type"].text == "tool.complete" })
+        frames[...completion].forEach(chat.receive)
+        chat.model.flushPendingStreamingContent()
+
+        XCTAssertEqual(chat.model.liveToolCalls.map(\.imagePath), ["/fixture/workspace/shot.png"])
+    }
+
+    func testAToolCompletionTheHostCallsFailedMarksTheRowFailed() async {
+        let chat = await openChat()
+        let tool: [String: BotJSON] = ["tool_id": .string("call_1"), "name": .string("vision_analyze"),
+                                       "args": .object(["image_url": .string("/srv/shot.png")])]
+        chat.receive(event(1, "message.start", ["turn_id": .string("t1")]))
+        chat.receive(event(2, "tool.start", tool))
+        chat.receive(event(3, "tool.complete", tool.merging([
+            "is_error": .bool(true), "result": .object(["success": .bool(false)])
+        ]) { $1 }))
+        chat.model.flushPendingStreamingContent()
+
+        XCTAssertEqual(chat.model.liveToolCalls.map(\.isError), [true])
+    }
+
     func testATurnAnotherClientStartedShowsItsSavedPromptAndEndsWhenTheHostSettles() async {
         let earlier = [userRow("Earlier", id: 1), assistantRow("Hi", id: 2)]
         let prompt = userRow("From the desktop", id: 3, at: 1_790_000_100)
@@ -483,6 +509,27 @@ import SwiftUI
         XCTAssertEqual(rating.policy.completedResponses, 2)
     }
 
+    func testOnlyALiveCompletionCapturesTheReplyToReadAloud() async throws {
+        let turn = [
+            event(1, "message.start"),
+            event(2, "message.delta", ["text": .string("Sure.")]),
+            event(3, "message.complete", ["text": .string("Sure."), "status": .string("complete")])
+        ]
+
+        let live = await openChat()
+        live.receive(turn[0])
+        let runID = try XCTUnwrap(live.model.activeStreamID)
+        turn.dropFirst().forEach(live.receive)
+        XCTAssertEqual(live.model.completedReply, ChatViewModel.CompletedReply(streamID: runID, text: "Sure."))
+
+        let replayed = await openChat()
+        replayed.model.suspendStreamForBackground()
+        replayed.host.always("session.events.since", .init(result: BotFixtureWire.replay(latest: 3, events: turn)))
+        await replayed.model.reconnectStreamIfNeeded()
+        XCTAssertEqual(replayed.model.latestRunOutcome?.ending, .completed)
+        XCTAssertNil(replayed.model.completedReply)
+    }
+
     func testARunningTurnHoldsTheRatingRequestBack() async throws {
         let rating = isolatedRatingState()
         let chat = await openChat(ratingPromptState: rating)
@@ -787,6 +834,7 @@ import SwiftUI
             .replacing("queued", with: .object(["user": .string("Then the tests\n\n@file:/a/notes.txt")])))
         XCTAssertEqual(chat.model.queuedPromptMessages.first?.content, "Then the tests")
         XCTAssertEqual(chat.model.queuedPromptMessages.first?.attachments?.map(\.name), ["notes.txt"])
+        XCTAssertEqual(chat.model.queuedPromptActions.values.flatMap { $0 }, [], "a dashboard's merged slot offers Copy only")
 
         chat.receive(event(1, "message.start"))
         XCTAssertEqual(chat.model.messages.filter { $0.role == "user" }.map(\.content), ["Then the tests"])
@@ -884,11 +932,60 @@ import SwiftUI
         let chat = await openChat(runtime: "tip", snapshot: canonicalSnapshot(running: true, pending: rows), canonical: true)
         XCTAssertEqual(chat.model.queuedPromptMessages.map(\.content), ["Then the tests", "And the docs"])
         XCTAssertTrue(chat.model.stopNeedsConfirmation)
+        XCTAssertEqual(chat.model.queuedPromptActions.values.flatMap { $0 }, [], "a relayed dashboard offers Copy only")
 
         let next = try XCTUnwrap(rows[1]["admission_id"].text)
         chat.receive(canonicalEvent(1, "message.start", admission: next, generation: 2))
         XCTAssertEqual(chat.model.queuedPromptMessages.map(\.content), ["And the docs"])
         XCTAssertEqual(chat.model.messages.filter { $0.role == "user" }.map(\.content), ["Then the tests"])
+    }
+
+    func testEachQueuedPromptOffersTheActionsItsRowAllows() async throws {
+        let rows = try XCTUnwrap(try canonical("canonical-queued-controls")["pending"].list)
+        let pending = rows + [admission("photo", "queued", "With a photo")]
+        let chat = await openChat(runtime: "tip", snapshot: canonicalSnapshot(running: true, pending: pending), canonical: true,
+                                  webapp: true)
+        chat.receive(canonicalEvent(1, "message.start", admission: try XCTUnwrap(rows[0]["admission_id"].text), generation: 1))
+        let actions = chat.model.queuedPromptMessages.map { chat.model.queuedPromptActions[$0.id] ?? [] }
+        XCTAssertEqual(actions, [[.edit, .steerNow, .delete], [.edit, .steerNow, .delete], [.delete]])
+    }
+
+    func testQueuedPromptWritesNameOnlyTheirOwnAdmission() async throws {
+        let fixture = try canonical("canonical-queued-controls")
+        let rows = try XCTUnwrap(fixture["pending"].list)
+        let chat = await openChat(runtime: "tip", snapshot: canonicalSnapshot(running: true, pending: rows), canonical: true,
+                                  webapp: true)
+        let first = try XCTUnwrap(chat.model.queuedPromptMessages.first.flatMap { chat.model.queuedPrompt(rowID: $0.id) })
+        let second = try XCTUnwrap(chat.model.queuedPromptMessages.last.flatMap { chat.model.queuedPrompt(rowID: $0.id) })
+
+        chat.host.next("prompt.steer_queued", .init(result: fixture["steer"]))
+        await chat.model.steerQueuedPrompt(second)
+        XCTAssertEqual(chat.writes("prompt.steer_queued").map { $0["admission_id"] }, [.string(second.id)])
+
+        chat.host.next("prompt.replace_queued", .init(result: fixture["replace"]))
+        await chat.model.replaceQueuedPrompt(first, text: "Then the lint @file:/a/notes.txt")
+        let replace = try XCTUnwrap(chat.writes("prompt.replace_queued").first)
+        XCTAssertEqual(replace["admission_id"], .string(first.id))
+        XCTAssertEqual(replace["text"], .string("Then the lint @file:/a/notes.txt"))
+        XCTAssertEqual(replace["submission_id"]?.text?.isEmpty, false)
+
+        chat.host.next("prompt.cancel", .init(result: fixture["cancel"]))
+        await chat.model.deleteQueuedPrompt(first)
+        XCTAssertEqual(chat.writes("prompt.cancel").map { $0["admission_id"] }, [.string(first.id)])
+        XCTAssertNil(chat.model.sendErrorMessage)
+    }
+
+    func testARefusedQueuedPromptWriteSaysThePromptMoved() async throws {
+        let fixture = try canonical("canonical-queued-controls")
+        let rows = try XCTUnwrap(fixture["pending"].list)
+        let chat = await openChat(runtime: "tip", snapshot: canonicalSnapshot(running: true, pending: rows), canonical: true,
+                                  webapp: true)
+        let prompt = try XCTUnwrap(chat.model.queuedPromptMessages.first.flatMap { chat.model.queuedPrompt(rowID: $0.id) })
+        let refusal = fixture["refusal"]
+        chat.host.next("prompt.steer_queued", .init(error: refusal["code"].integer, message: refusal["message"].text ?? "",
+                                                    data: refusal["data"]))
+        await chat.model.steerQueuedPrompt(prompt)
+        XCTAssertEqual(chat.model.sendErrorMessage, "This prompt has already started or changed.")
     }
 
     func testAHiddenCanonicalAdmissionIsNotAQueuedPromptButStopStillCancelsIt() async {
@@ -1089,7 +1186,7 @@ import SwiftUI
         XCTAssertFalse(sent)
         let methods = chat.host.requests.dropFirst(before).compactMap { $0["method"].text }
         XCTAssertEqual(methods.filter { !["session.control.read", "model.options", "profiles.list", "commands.catalog",
-                                          "subagent.list"].contains($0) }, [], "nothing reattached or sent")
+                                          "subagent.list", "process.list"].contains($0) }, [], "nothing reattached or sent")
         XCTAssertEqual(chat.turn.engine.connectionState, .disconnected)
     }
 
@@ -1131,6 +1228,56 @@ import SwiftUI
         XCTAssertEqual(chat.writes("complete.path").count, 1)
         XCTAssertEqual(chat.model.filePathSearch.matches, [])
         XCTAssertFalse(chat.model.filePathSearch.isLoading)
+    }
+
+    func testSharedGatewayOpensLineNumberedReportsAsArtifactsAndKeepsSourceLineSelection() async throws {
+        var snapshot = try XCTUnwrap(canonicalSnapshot().fields)
+        snapshot["info"] = .object(["profile_name": .string("default"), "cwd": .string("/work/app")])
+        let chat = await openChat(runtime: "tip", snapshot: .object(snapshot), canonical: true)
+        let report = try XCTUnwrap(URL(string: "file:///work/app/report.html#L1"))
+        let source = try XCTUnwrap(URL(string: "file:///work/app/main.swift#L9"))
+
+        XCTAssertEqual(chat.model.transcriptFileLink(report, listedFolder: nil),
+                       .report(TranscriptMediaReference(rawReference: "/work/app/report.html")))
+        XCTAssertEqual(chat.model.transcriptFileLink(source, listedFolder: nil),
+                       .workspace(FileReference(path: "main.swift", line: 9, column: nil)))
+    }
+
+    func testFilesSearchUsesTheCanonicalSessionWhenTheSnapshotOmitsTheTerminalBackend() async throws {
+        var snapshot = try XCTUnwrap(canonicalSnapshot().fields)
+        snapshot["info"] = .object(["profile_name": .string("default"), "cwd": .string("/work/app")])
+        let chat = await openChat(runtime: "tip", snapshot: .object(snapshot), canonical: true)
+        let search = try XCTUnwrap(chat.model.workspaceFileSearch)
+        let files = try XCTUnwrap(chat.model.hermesWorkspaceFiles)
+        let browser = FileBrowserViewModel(files: files, searchDebounce: {})
+        var backend = "local"
+        _ = HermesHostFixture.configuration { request in
+            request.url?.path == "/api/config" ? .json(200, .object(["terminal": .object(["backend": .string(backend)])])) : nil
+        }
+        chat.host.next("complete.path", .init(result: completions(["@file:Notes/Route timing.txt": "Notes"])))
+
+        await browser.searchWorkspace("Route timing", in: files.scope, using: search)
+
+        guard case .found(let rows) = browser.workspaceSearchState(for: "Route timing", in: files.scope, hiding: []) else {
+            return XCTFail("The gateway can search the chat's local folder before the tree loads")
+        }
+        XCTAssertEqual(rows.map(\.path), ["Notes/Route timing.txt"])
+        XCTAssertEqual(chat.writes("complete.path").first?["session_id"], .string("tip"))
+
+        chat.host.next("complete.path", .init(result: completions(["@folder:Notes/": "dir", "@file:Route.md": ""])))
+        await chat.model.searchFilePaths("")
+        XCTAssertEqual(Set(chat.model.filePathSearch.matches.map(\.path)), ["Notes", "Route.md"])
+        XCTAssertEqual(chat.writes("complete.path").last?["session_id"], .string("tip"))
+
+        HermesHostFixture.script { backend = "ssh" }
+        let references = try XCTUnwrap(chat.model.hermesReferenceFiles)
+        do {
+            _ = try await references.file(path: "Route.md")
+            XCTFail("A reference from local completion must not open an SSH file with the same name")
+        } catch {
+            XCTAssertEqual(error as? BotArtifactFailure, .unavailable)
+        }
+        XCTAssertEqual(HermesHostFixture.count("/api/fs/read-text"), 0)
     }
 
     func testFilesSearchesTheWholeFolderAfterTheChatDetachesForIt() async throws {
@@ -1358,7 +1505,7 @@ import SwiftUI
         XCTAssertEqual(chat.model.messages.map(\.content), ["Write a haiku", "Autumn moonlight"])
         let methods = chat.host.requests.dropFirst(leaving).compactMap { $0["method"].text }
         XCTAssertEqual(methods.filter { !["session.control.read", "model.options", "profiles.list", "commands.catalog",
-                                          "subagent.list"].contains($0) },
+                                          "subagent.list", "process.list"].contains($0) },
                        ["session.resume", "session.events.since", "session.resume"], "reattaching only reads")
         XCTAssertEqual(chat.writes("prompt.submit").count, 1)
         XCTAssertNotNil(chat.model.activeStreamID)
@@ -1807,6 +1954,77 @@ import SwiftUI
         XCTAssertEqual(work.activeCount, 0, "a chat that left shows no workers")
     }
 
+    func testTurnEndRevealsTheRuntimeProcessAndStopKeepsTheCapturedOutput() async throws {
+        let fixture = try canonical("process-list")["dashboard"]
+        let chat = await openChat()
+        let model = chat.turn.activity.processes
+        await waitUntil("initial process snapshot") { model.context != nil && !model.isRefreshing }
+        XCTAssertNil(model.runningCount)
+
+        chat.host.always("process.list", .init(result: fixture["running"]))
+        chat.receive(event(1, "message.start"))
+        chat.receive(event(2, "message.complete", ["status": .string("complete")]))
+        chat.receive(event(3, "session.info", ["running": .bool(false)]))
+        await waitUntil("background command listed") { model.runningCount == 1 }
+        let running = try XCTUnwrap(model.processes.first)
+        XCTAssertEqual(running.output, "Generating route tiles\nWrote 246 files\nRoute index ready\n")
+        XCTAssertEqual(running.uptime, fixture["running"]["processes"].list?.first?["uptime_seconds"].integer)
+        let action = try XCTUnwrap(model.prepareStop(running))
+        chat.host.next("process.list", .init(result: fixture["running"]))
+        chat.host.always("process.list", .init(result: fixture["finished"]))
+        chat.host.always("process.kill", .init(result: fixture["kill"]))
+        await model.stop(action)
+
+        let kill = try XCTUnwrap(chat.writes("process.kill").first)
+        XCTAssertEqual(kill["session_id"]?.text, "runtime")
+        XCTAssertEqual(kill["process_id"]?.text, running.id)
+        let finished = try XCTUnwrap(model.processes.first)
+        XCTAssertEqual(finished.status, .stopped)
+        XCTAssertEqual(finished.exitCode, -15)
+        XCTAssertEqual(finished.output, running.output)
+        XCTAssertEqual(model.runningCount, 0)
+        XCTAssertNil(model.prepareStop(finished))
+        chat.model.suspendStreamForBackground()
+        XCTAssertNil(model.runningCount)
+        XCTAssertTrue(model.processes.isEmpty)
+    }
+
+    func testLiveTerminalOutputFollowsTheListedProcessOnlyOnceOnItsOwnRuntime() async throws {
+        let fixture = try canonical("process-list")["gateway"]
+        let chunks = try XCTUnwrap(fixture["outputs"].list)
+        let row = try XCTUnwrap(fixture["running"]["processes"].list?.first)
+        let start = row.replacing("output_tail", with: try XCTUnwrap(chunks.first)["chunk"])
+        let chunk = try XCTUnwrap(chunks.last?.fields)
+        let chat = await openChat(runtime: "tip", snapshot: canonicalSnapshot(), canonical: true)
+        let model = chat.turn.activity.processes
+        await waitUntil("process inspection attached") { model.context != nil }
+        chat.host.always("process.list", .init(result: .object(["processes": .array([start])])))
+        await model.refresh()
+
+        chat.receive(event(1, "agent.terminal.output", chunk, runtime: "other"))
+        let output = event(1, "agent.terminal.output", chunk, runtime: "tip")
+        chat.receive(output)
+        chat.receive(output)
+
+        XCTAssertEqual(model.processes.first?.output, fixture["kill"]["output"].text)
+        XCTAssertNil(chat.model.activeStreamID)
+    }
+
+    func testMissingProcessMethodStaysHiddenOnTheSameConnectionAfterReattach() async throws {
+        let chat = await openChat()
+        let model = chat.turn.activity.processes
+        await waitUntil("process inspection attached") { model.context != nil && !model.isRefreshing }
+        let owner = try XCTUnwrap(model.context)
+        chat.host.always("process.list", .init(error: -32601))
+        await model.refresh()
+        let reads = chat.writes("process.list").count
+        await model.connect(.init(connectionID: owner.connectionID, runtime: "runtime-2", generation: owner.generation + 1))
+        XCTAssertEqual(chat.writes("process.list").count, reads)
+        XCTAssertNil(model.runningCount)
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(chat.turn.engine.connectionState, .connected)
+    }
+
     func testALiveDelegationDeliveryDrawsItsCompletionCardWhenItsTurnEnds() async throws {
         let report = "[ASYNC DELEGATION BATCH COMPLETE]\n--- RESULT ---\nTests rewritten; docs updated."
         let earlier = [userRow("Split the work"), assistantRow("Started two workers.", id: 2)]
@@ -1871,6 +2089,42 @@ import SwiftUI
         XCTAssertEqual(chat.model.errorMessage, BotFailure.createRefused("cwd").localizedDescription)
     }
 
+    func testOpeningTheContextPopoverReadsTheBreakdownOnceAndSeedsAChatWithoutUsage() async throws {
+        guard let data = try? Data(contentsOf: Self.fixtures.appendingPathComponent("context-breakdown.json")) else {
+            throw XCTSkip("The source tree is not present (physical device or remote runner).")
+        }
+        let reply = try JSONDecoder().decode(BotJSON.self, from: data)["reopened"]["result"]
+        let chat = await openChat()
+        chat.host.always("session.context_breakdown", .init(result: reply))
+        XCTAssertNil(chat.model.contextWindowSnapshot)
+
+        let loaded = await chat.model.loadContextBreakdown()
+        let breakdown = try XCTUnwrap(loaded)
+        XCTAssertEqual(chat.writes("session.context_breakdown"), [["session_id": .string("runtime"), "profile": .string("default")]])
+        XCTAssertEqual(breakdown.categories.map(\.tokens).reduce(0, +), breakdown.estimatedTotal)
+        XCTAssertEqual(breakdown.estimatedTotal, reply["estimated_total"].integer)
+        XCTAssertEqual(breakdown.files.map(\.label), ["SOUL.md"])
+        XCTAssertEqual(chat.model.contextWindowSnapshot?.tokensUsed, reply["context_used"].integer)
+        XCTAssertEqual(chat.model.contextWindowSnapshot?.contextLength, reply["context_max"].integer)
+    }
+
+    func testABareOrFailedBreakdownStillShowsTheTotals() async throws {
+        let chat = await openChat()
+        chat.host.next("session.context_breakdown", .init(error: 5000))
+        chat.host.always("session.context_breakdown", .init(result: .object([
+            "context_used": .number(5_000), "context_max": .number(100_000)
+        ])))
+
+        let failed = await chat.model.loadContextBreakdown()
+        XCTAssertNil(failed)
+        XCTAssertNil(chat.model.contextWindowSnapshot)
+        let loaded = await chat.model.loadContextBreakdown()
+        let bare = try XCTUnwrap(loaded)
+        XCTAssertEqual(bare.categories, [])
+        XCTAssertEqual(bare.files, [])
+        XCTAssertEqual(chat.model.contextWindowSnapshot?.percentage, 0.05)
+    }
+
     private static let connection = BotConnection(id: UUID(), name: "Mac", address: URL(string: "http://hermes.local:9120")!,
                                                   username: "user", password: "fixture")
     private static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -1906,10 +2160,11 @@ import SwiftUI
                           rpcDeadline: Duration = .seconds(30), completionDeadline: Duration? = nil, canonical: Bool = false,
                           botChatRoot: String? = nil, ratingPromptState: RatingPromptState? = nil,
                           replay: BotJSON? = nil, noticeTimer: HermesHostNotices.Timer? = nil,
-                          create: BotSocketHost.Reply? = nil) async -> Chat {
+                          create: BotSocketHost.Reply? = nil, webapp: Bool = false) async -> Chat {
         addTeardownBlock { HermesHostFixture.reset() }
         let host = BotSocketHost()
         host.always("subagent.list", .init(result: .object(["subagents": .array(subagents), "delegations": .array([])])))
+        host.always("process.list", .init(result: .object(["processes": .array([])])))
         host.always("session.resume", .init(result: snapshot ?? resume(running: false, runtime: runtime, key: key, profile: profile)))
         host.always("session.events.since", .init(result: replay ?? BotFixtureWire.replay(latest: 0)))
         host.always("session.create", .init(result: .object([
@@ -1925,7 +2180,7 @@ import SwiftUI
         }
         let client = BotClient(http: host.connection(Self.connection, rpcDeadline: rpcDeadline,
                                                      callDeadline: callDeadline, canonical: canonical))
-        serveHistory(history, key: key)
+        serveHistory(history, key: key, webapp: webapp)
         let engine = HermesConversation(server: URL(string: "https://hermes.example")!, connection: Self.connection,
                                         target: target ?? .session(profile: profile, key: key), wire: client)
         let turn = HermesChatTurnCoordinator(engine: engine, botChatRoot: botChatRoot, lineageRoot: lineageRoot,
@@ -2012,7 +2267,7 @@ import SwiftUI
 
     private func socketReads(_ chat: Chat, since index: Int) -> [String] {
         chat.host.requests.dropFirst(index).compactMap { $0["method"].text }
-            .filter { !["session.control.read", "model.options", "profiles.list", "commands.catalog", "subagent.list"].contains($0) }
+            .filter { !["session.control.read", "model.options", "profiles.list", "commands.catalog", "subagent.list", "process.list"].contains($0) }
     }
 
     private func assertRebuild(after frame: BotJSON, replayed: [BotJSON] = [], reply: String = "Hello there, friend",
@@ -2127,10 +2382,19 @@ import SwiftUI
         .object(["id": .number(Double(id)), "role": .string("assistant"), "content": .string(text), "timestamp": .number(timestamp)])
     }
 
-    private func serveHistory(_ rows: [BotJSON], key: String = "tip") {
+    private func serveHistory(_ rows: [BotJSON], key: String = "tip", webapp: Bool = false) {
+        var statuses = 0
         _ = HermesHostFixture.configuration { request in
-            guard request.url?.path == "/api/sessions/\(key)/messages" else { return nil }
-            return .json(200, .object(["session_id": .string(key), "messages": .array(rows)]))
+            switch request.url?.path {
+            case "/api/sessions/\(key)/messages":
+                return .json(200, .object(["session_id": .string(key), "messages": .array(rows)]))
+            case "/api/status" where webapp:
+                statuses += 1
+                return statuses == 1 ? .json(200, .object(["auth_required": .bool(true), "version": .string("0.21.5"),
+                                                           "auth_providers": .array([.string("basic")])])) : nil
+            case "/api/webapp/socket-ticket": return .json(200, .object(["ticket": .string("ticket")]))
+            default: return nil
+            }
         }
     }
 

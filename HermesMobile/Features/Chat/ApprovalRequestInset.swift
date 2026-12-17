@@ -116,6 +116,7 @@ struct ApprovalRequestInset: View {
     let onChoice: (ApprovalChoice) -> Void
     let onSkipAll: () -> Void
     let onStop: () -> Void
+    let isComposerFocused: Bool
     let onDismissKeyboard: () -> Void
     let onFootprintChange: (CGFloat) -> Void
 
@@ -128,15 +129,11 @@ struct ApprovalRequestInset: View {
         ClarificationRequestBar(
             summary: Self.barSummary(for: content),
             isStopping: isStopping,
-            onExpand: {
-                if !canFit { onDismissKeyboard() }
-                setExpanded(true)
-            },
+            onExpand: { setExpanded(true) },
             onStop: onStop,
             kind: .approval(pendingCount: content.pendingCount)
         )
-        .opacity(isExpanded ? 0 : 1)
-        .accessibilityHidden(isExpanded)
+        .underRequestCard(isExpanded)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
         } action: { height in
@@ -152,8 +149,9 @@ struct ApprovalRequestInset: View {
             .clipped()
         }
         .onChange(of: canFit, initial: true) { _, canFit in
-            if !canFit { setExpanded(false) }
+            if !canFit, !isComposerFocused { setExpanded(false) }
         }
+        .collapsesWhileComposing(isComposerFocused, isExpanded: $isExpanded)
         .onAppear(perform: announceRequest)
     }
 
@@ -189,9 +187,7 @@ struct ApprovalRequestInset: View {
 
     private func setExpanded(_ expanded: Bool) {
         guard expanded != isExpanded else { return }
-        if !expanded {
-            onDismissKeyboard()
-        }
+        onDismissKeyboard()
         ChatHaptics.disclosureToggled(isEnabled: isHapticsEnabled)
         withAnimation(ChatMotion.clarificationToggle(reduceMotion: reduceMotion)) {
             isExpanded = expanded
@@ -214,14 +210,12 @@ struct ApprovalRequestCard: View {
     var summary: ApprovalSummaryPresentation? = nil
     var onCollapse: (() -> Void)? = nil
     @AppStorage(ApprovalSummaries.enabledKey) private var explainsApprovals = ApprovalSummaries.enabledByDefault
-    @ScaledMetric(relativeTo: .body) private var collapseButtonSize: CGFloat = 28
-    @State private var confirmingAlways = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
             details
-            actions
+            ApprovalActions(content: content, isResponding: isResponding, onChoice: onChoice, onSkipAll: onSkipAll)
         }
         .padding(16)
         .frame(maxWidth: 560, alignment: .leading)
@@ -231,7 +225,7 @@ struct ApprovalRequestCard: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: content.target?.systemImage ?? "exclamationmark.triangle.fill")
-                .foregroundStyle(content.target == nil ? .yellow : .orange)
+                .foregroundStyle(.orange)
                 .accessibilityHidden(true)
 
             Text(content.target?.title ?? String(localized: "Approval required"))
@@ -240,16 +234,7 @@ struct ApprovalRequestCard: View {
             Spacer(minLength: 8)
 
             if let onCollapse {
-                Button(action: onCollapse) {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: collapseButtonSize, height: collapseButtonSize)
-                        .background(.primary.opacity(0.08))
-                        .foregroundStyle(.appSecondary)
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.chatTactile(.icon))
-                .accessibilityLabel("Collapse approval")
+                PendingRequestCollapseButton(isApproval: true, action: onCollapse)
             }
         }
     }
@@ -293,14 +278,7 @@ struct ApprovalRequestCard: View {
         }
 
         if let command = nonEmpty(content.command) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(command)
-                    .font(.system(.footnote, design: .monospaced))
-                    .textSelection(.enabled)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .background(Color(uiColor: .appRaised), in: RoundedRectangle(cornerRadius: 8))
+            ApprovalCommandText(command: command)
         }
 
         if explainsApprovals, let summary {
@@ -308,7 +286,23 @@ struct ApprovalRequestCard: View {
         }
     }
 
-    private var actions: some View {
+    private func nonEmpty(_ value: String?) -> String? {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed?.isEmpty == false ? trimmed : nil
+    }
+}
+
+struct ApprovalActions: View {
+    let content: ApprovalRequestContent
+    let isResponding: Bool
+    let onChoice: (ApprovalChoice) -> Void
+    var onSkipAll: (() -> Void)? = nil
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var confirmingAlways = false
+    @State private var confirmingSkip = false
+
+    var body: some View {
         VStack(spacing: 8) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack(spacing: 8) {
@@ -318,15 +312,19 @@ struct ApprovalRequestCard: View {
                 }
             }
 
-            if content.target == nil {
-                Button {
-                    onSkipAll()
-                } label: {
+            if content.target == nil, content.choices.contains(.once), let onSkipAll {
+                Button { confirmingSkip = true } label: {
                     Label("Skip all this session", systemImage: "bolt.slash")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.chatDecision(.secondary))
                 .disabled(isResponding)
+                .confirmationDialog("Turn off approval prompts?", isPresented: $confirmingSkip, titleVisibility: .visible) {
+                    Button("Skip all this session", role: .destructive, action: onSkipAll)
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This chat runs commands without asking")
+                }
             }
         }
         .confirmationDialog(content.target?.alwaysTitle ?? "", isPresented: $confirmingAlways, titleVisibility: .visible) {
@@ -338,8 +336,10 @@ struct ApprovalRequestCard: View {
     }
 
     private var rows: [[ApprovalChoice]] {
-        stride(from: 0, to: content.choices.count, by: 2).map {
-            Array(content.choices[$0..<min($0 + 2, content.choices.count)])
+        let choices = [ApprovalChoice.once, .deny, .session, .always].filter(content.choices.contains)
+        let columns = dynamicTypeSize.isAccessibilitySize ? 1 : 2
+        return stride(from: 0, to: choices.count, by: columns).map {
+            Array(choices[$0..<min($0 + columns, choices.count)])
         }
     }
 
@@ -379,10 +379,5 @@ struct ApprovalRequestCard: View {
         case .session, .always: return .secondary
         case .deny: return .destructive
         }
-    }
-
-    private func nonEmpty(_ value: String?) -> String? {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed?.isEmpty == false ? trimmed : nil
     }
 }

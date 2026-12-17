@@ -3,23 +3,24 @@ import XCTest
 
 final class BotFilePathSearchTests: XCTestCase {
     func testPanelSearchesEveryFolderOnlyForANameOfTwoOrMoreCharacters() {
-        XCTAssertEqual(["", "s", "src/Ch", "View"].map(BotFilePathSearch.panelWord(for:)),
-                       [".", "s", "src/Ch", "@file:View"])
+        XCTAssertEqual(["", ".", "s", "src/Ch", "View"].map(BotFilePathSearch.panelWord(for:)),
+                       ["@./", ".", "s", "src/Ch", "@file:View"])
         XCTAssertEqual(["", "View"].map(BotFilePathSearch.listingWord(for:)), [".", "View"])
     }
 
-    func testPlainAndDirectiveItemsDecodeToRows() throws {
+    func testPlainAndDirectiveCompletionsShareOneRowPerPath() {
         let reply = BotJSON.object(["items": .array([
             .object(["text": .string("src/"), "display": .string("src/"), "meta": .string("dir")]),
             .object(["text": .string("README.md"), "display": .string("README.md"), "meta": .string("")]),
             .object(["text": .string("@file:research/notes.md"), "display": .string("notes.md"), "meta": .string("research")]),
             .object(["text": .string("@folder:src/"), "display": .string("src/"), "meta": .string("dir")]),
+            .object(["text": .string("@folder:docs/"), "display": .string("docs/"), "meta": .string("dir")]),
             .object(["text": .string(".env"), "display": .string(".env"), "meta": .string("")])
         ])])
 
         let matches = BotFilePathSearch.matches(from: reply)
 
-        XCTAssertEqual(matches.map(\.path), ["src", "README.md", "research/notes.md", "src", ".env"])
+        XCTAssertEqual(matches.map(\.path), ["src", "README.md", "research/notes.md", "docs", ".env"])
         XCTAssertEqual(matches.map(\.isDirectory), [true, false, false, true, false])
         XCTAssertEqual(matches[0].name, "src")
         XCTAssertEqual(matches[0].parentPath, "")
@@ -44,6 +45,35 @@ final class BotFilePathSearchTests: XCTestCase {
 
 @MainActor
 final class ComposerFilePathSearchLoadTests: XCTestCase {
+    func testFoldingKeepsResultsForTheVisiblePicker() async {
+        let search = ComposerFilePathSearch()
+        let gate = QueryGate()
+        func showPicker(_ started: XCTestExpectation) -> Task<Void, Never> {
+            Task { @MainActor in
+                started.fulfill()
+                await search.search("") { _ in
+                    await gate.wait()
+                    return [Self.match("Route.swift")]
+                }
+            }
+        }
+
+        let started = expectation(description: "the visible picker is loading")
+        let visible = showPicker(started)
+        await fulfillment(of: [started], timeout: 2)
+
+        let overlapping = expectation(description: "the other layout shows the same query")
+        let leaving = showPicker(overlapping)
+        await fulfillment(of: [overlapping], timeout: 2)
+        leaving.cancel()
+        gate.open()
+        await leaving.value
+        await visible.value
+
+        XCTAssertEqual(search.matches.map(\.path), ["Route.swift"])
+        XCTAssertFalse(search.isLoading)
+    }
+
     func testLateReplyNeverOverwritesANewerQuery() async {
         let search = ComposerFilePathSearch()
         let gate = QueryGate()

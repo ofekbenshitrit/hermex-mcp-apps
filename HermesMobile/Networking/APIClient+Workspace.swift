@@ -3,6 +3,8 @@ import Foundation
 protocol WorkspaceFileClient: Sendable {
     var scope: String { get }
     var opensTopLevelFolders: Bool { get }
+    @MainActor var supportsFileMentions: Bool { get }
+    func allowsWorkspaceSearch() async throws -> Bool
     func directoryList(path: String) async throws -> DirectoryListResponse
     func file(path: String) async throws -> FileResponse
     func rawFileData(path: String) async throws -> Data
@@ -10,6 +12,11 @@ protocol WorkspaceFileClient: Sendable {
     func imagePreviewData(path: String) async throws -> Data
     func mediaData(path: String) async throws -> Data
     func mediaExportData(path: String) async throws -> Data
+}
+
+extension WorkspaceFileClient {
+    @MainActor var supportsFileMentions: Bool { false }
+    func allowsWorkspaceSearch() async throws -> Bool { true }
 }
 
 struct WorkspaceFolderReadFailure: LocalizedError, Equatable {

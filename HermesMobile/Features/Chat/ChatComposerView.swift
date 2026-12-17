@@ -15,16 +15,20 @@ private struct ComposerStatusView: View {
     let onCancel: (() -> Void)?
     let onFix: (() -> Void)?
     let onDismiss: (() -> Void)?
+    let hasFailedAttachment: Bool
     @State private var didCopyFixPrompt = false
 
     var body: some View {
-        let layout = fixPrompt != nil && dynamicTypeSize.isAccessibilitySize
+        let layout = (fixPrompt != nil || onCancel != nil) && dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
         layout {
             Text(text)
                 .font(AppFont.caption())
                 .foregroundStyle(textColor)
+                .lineLimit(onCancel != nil ? 2 : hasFailedAttachment ? 3 : nil)
+                .truncationMode(.middle)
+                .accessibilityLabel(Text(text))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -38,6 +42,8 @@ private struct ComposerStatusView: View {
                 Button("Cancel", action: onCancel)
                     .font(AppFont.caption(weight: .semibold))
                     .buttonStyle(.borderless)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
             }
 
             if let onFix {
@@ -132,7 +138,8 @@ private struct ComposerQuoteDetailView: View {
                     Button("Done") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Remove Quote", role: .destructive, action: onRemove)
+                    Button("Remove Quote", systemImage: "trash", role: .destructive, action: onRemove)
+                        .labelStyle(.iconOnly)
                 }
             }
         }
@@ -141,6 +148,7 @@ private struct ComposerQuoteDetailView: View {
 
 struct MessageComposerView: View {
     @Environment(\.composerViewportIsShort) private var viewportIsShort
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
@@ -169,6 +177,7 @@ struct MessageComposerView: View {
     let configurationErrorMessage: String?
     let contextWindowSnapshot: ContextWindowSnapshot?
     var promptCacheWarmUntil: Date? = nil
+    var loadContextBreakdown: (() async -> HermesContextBreakdown?)? = nil
     let gitViewModel: GitWorkspaceAvailabilityViewModel
     let modelGroups: [ModelCatalogGroup]
     let selectedModelID: String?
@@ -192,6 +201,8 @@ struct MessageComposerView: View {
     let showsReasoningControl: Bool
     let isUpdatingConfiguration: Bool
     let pendingAttachments: [PendingAttachment]
+    var attachmentTransfer: AttachmentTransfer?
+    var sendingAttachmentIDs: Set<UUID> = []
     let isUploadingAttachment: Bool
     let attachmentUploadCount: Int
     let attachmentUploadGeneration: Int
@@ -237,6 +248,7 @@ struct MessageComposerView: View {
     var recallLastSentText: (() -> String?)? = nil
     var onPasteLargeText: ((String) -> Void)? = nil
     let onOpenFileReference: (String) -> Void
+    let onOpenGitBranches: () -> Void
     let onSelectGitBranch: (GitCheckoutTarget) -> Void
     let onCreateGitBranch: (GitCheckoutTarget) -> Void
     let onRefreshGitBranches: () -> Void
@@ -245,31 +257,37 @@ struct MessageComposerView: View {
     var hostSlashCompletion: HermesSlashCompletion?
     var onCompleteHostSlashArgument: (String?) async -> Void = { _ in }
     var showsModelAndProfileControls = false
+    var onFindInChat: ((ChatFind.Mode) -> Void)?
     var configurationNotice: String?
     var sentReasoningEffort: String?
     var fastMode: Bool?
     var mayChangeFastMode = false
     var onSelectFastMode: (Bool) -> Void = { _ in }
     var isChatSettingsPresented: Binding<Bool> = .constant(false)
-    var isModelSettingsPresented: Binding<Bool> = .constant(false)
+    var promptJump: HermesPromptJump?
+    @Bindable var modelSelector: ComposerModelSelector
     var modelConfirmationControls: BotChatControls?
     var approvals: ComposerApprovals?
     var onSetYolo: (Bool) -> Void = { _ in }
     var onSelectApprovalMode: (HermesApprovalMode) -> Void = { _ in }
     var showsNewChatControls = false
+    var canShowStartMark = false
     var uploadsAttachmentsOnSend = false
     var onCancelAttachmentUpload: (() -> Void)?
     var hermesTranscriber: ComposerTranscriber?
+    var editorPosition: Binding<ComposerEditorPosition?>?
 
-    @State private var textFieldHeight: CGFloat = 0
     @State private var textInputHeight: CGFloat = 22
     @State private var composerSelection = ComposerSelection()
+    @State private var expandsDraft = false
+    @State private var toolSearch: ComposerToolSearch?
     @State private var dismissedSuggestionsAnchor: SuggestionAnchor?
     @State private var noticeMessage: String?
     @State private var showsWorkspaceSheet = false
     @State private var showsGitBranchPicker = false
     @State private var afterChatSettingsDismiss: (() -> Void)?
     @State private var optimisticWorkspacePath: String?
+    @State private var modelsByKey: [ModelFavoriteKey: ModelCatalogOption] = [:]
     @State private var favoriteModelKeys: [ModelFavoriteKey] = []
     @State private var recentModelKeys: [ModelFavoriteKey] = []
     @State private var keyboardIsVisible = false
@@ -289,6 +307,7 @@ struct MessageComposerView: View {
     @State private var voiceInput = ComposerVoiceInputController()
     @State private var restoresFocusAfterDictation = false
     @State private var voiceNoteRecorder = ComposerVoiceNoteRecorder()
+    @State private var voiceNoteStart: Task<Void, Never>?
     @State private var voiceNoteCancelArmed = false
     @State private var voiceNoteIsHeld = true
     @State private var didAutoStartVoiceInput = false
@@ -320,7 +339,7 @@ struct MessageComposerView: View {
     }
 
     private var areSuggestionsDismissed: Bool {
-        isDictating || dismissedSuggestionsAnchor == SuggestionAnchor(draft: draftMessage, caret: composerSelection.range)
+        toolSearch != nil || isDictating || dismissedSuggestionsAnchor == SuggestionAnchor(draft: draftMessage, caret: composerSelection.range)
     }
 
     private var hostSlashArgumentText: String? {
@@ -337,10 +356,16 @@ struct MessageComposerView: View {
     }
 
     private var showsFileAutocomplete: Bool {
-        fileTrigger != nil
+        fileQuery != nil
+    }
+
+    private var fileQuery: String? {
+        if let toolSearch { return toolSearch.tool == .files ? toolSearch.query : nil }
+        return fileTrigger?.query
     }
 
     private var slashQuery: String? {
+        if let toolSearch { return toolSearch.tool == .files ? nil : toolSearch.query }
         guard fileTrigger == nil else { return nil }
         return slashTrigger?.panelQuery(scope: slashScope, skills: skillSuggestions,
                                         hasLoadedSkills: hasLoadedSkillSuggestions, hostCompletion: hostSlashCompletion)
@@ -351,7 +376,8 @@ struct MessageComposerView: View {
     }
 
     private var showsSlashAutocompleteSkillsOnly: Bool {
-        !(slashTrigger?.startsDraft ?? true)
+        if let toolSearch { return toolSearch.tool == .skills }
+        return !(slashTrigger?.startsDraft ?? true)
     }
 
     private func editDraft(_ text: String) {
@@ -359,17 +385,16 @@ struct MessageComposerView: View {
         onDraftEdit(text)
     }
 
-    private func applyCompletion(_ replacement: String) {
-        guard let trigger = slashTrigger else { return }
-
-        let completed = trigger.applying(replacement, to: draftMessage)
-        editDraft(completed.draft)
-        composerSelection = composerSelection.moved(to: completed.selection)
-    }
-
     private func pickCompletion(_ replacement: String) {
-        applyCompletion(replacement)
-        ChatHaptics.autocompleteAccepted(isEnabled: isHapticsEnabled)
+        if let search = toolSearch {
+            guard search.tool != .files else { return }
+            finishToolSearch(inserting: replacement)
+        } else if let trigger = slashTrigger {
+            let completed = trigger.applying(replacement, to: draftMessage)
+            editDraft(completed.draft)
+            composerSelection = composerSelection.moved(to: completed.selection)
+            ChatHaptics.autocompleteAccepted(isEnabled: isHapticsEnabled)
+        }
     }
 
     private func botAutocomplete(_ trigger: ComposerFileTrigger, mentions: BotMentions) -> some View {
@@ -387,14 +412,21 @@ struct MessageComposerView: View {
                     },
                     onSelectFile: applyFileCompletion
                 )
-                .padding(.horizontal)
-                .transition(ChatMotion.bottomOverlayTransition(reduceMotion: reduceMotion))
             }
         }
         .task(id: trigger.query) { await searchFilePaths?(trigger.query) }
     }
 
     private func applyFileCompletion(_ match: ComposerFilePathSearch.Match) {
+        if let search = toolSearch {
+            guard search.tool == .files, searchFilePaths != nil, filePathSearch.matches.contains(match) else { return }
+            if match.isDirectory {
+                toolSearch?.text = "\(match.path)/"
+            } else {
+                finishToolSearch(inserting: "@\(match.path) ", filePath: match.path)
+            }
+            return
+        }
         guard let trigger = fileTrigger else { return }
 
         let completed = trigger.applying(
@@ -415,6 +447,7 @@ struct MessageComposerView: View {
     }
 
     private var slashAutocompleteLoadKey: String {
+        guard toolSearch == nil else { return "" }
         guard showsSlashAutocomplete,
               let command = parsedSlashQuery.command
         else {
@@ -437,6 +470,139 @@ struct MessageComposerView: View {
         }
     }
 
+    @ViewBuilder private var suggestions: some View {
+        if let fileTrigger, let botMentions {
+            botAutocomplete(fileTrigger, mentions: botMentions)
+        } else if let fileQuery, let searchFilePaths {
+            FilePathAutocompleteView(
+                query: fileQuery,
+                search: filePathSearch,
+                load: searchFilePaths,
+                onSelect: applyFileCompletion
+            )
+        } else if let slashQuery {
+            SlashCommandAutocompleteView(
+                query: slashQuery,
+                selectedModelID: selectedModelID,
+                modelGroups: modelGroups,
+                workspaceRoots: workspaceRoots,
+                workspaceSuggestions: workspaceSuggestions,
+                personalitySuggestions: personalitySuggestions,
+                skillSuggestions: toolSearch?.tool == .commands ? [] : skillSuggestions,
+                agentCommands: agentCommands,
+                skillsOnly: showsSlashAutocompleteSkillsOnly,
+                selectedReasoningEffort: selectedReasoningEffort,
+                scope: slashScope,
+                prioritizesSetup: toolSearch?.tool == .commands && showsNewChatControls,
+                reasoningLevels: slashScope.isHermes
+                    ? supportedReasoningEfforts ?? [] : SlashCommandCatalog.reasoningLevels,
+                hostCompletion: hostSlashCompletion,
+                onSelectCommand: { command in
+                    pickCompletion("/\(command.name) ")
+                },
+                onSelectSkillCommand: { skill in
+                    pickCompletion("/\(skill.slashName) ")
+                },
+                onSelectAgentCommand: { command in
+                    pickCompletion("/\(command.name) ")
+                },
+                onSelectSkillSubArg: { skill in
+                    pickCompletion("/skills \(skill.slashName) ")
+                },
+                onSelectSubArg: { subArg in
+                    pickCompletion("/\(parsedSlashQuery.commandName) \(subArg)")
+                },
+                onSelectHostArgument: { item in
+                    if let completion = hostSlashCompletion, let trigger = slashTrigger,
+                       completion.applies(to: trigger.text) {
+                        pickCompletion(completion.applying(item))
+                    }
+                }
+            )
+        }
+    }
+
+    private var availableTools: [ComposerTool] {
+        guard showsModelAndProfileControls, access.allowsHostControls, !isDictating, !voiceNoteRecorder.isRecording else { return [] }
+        var tools: [ComposerTool] = []
+        if !agentCommands.isEmpty || !slashScope.builtins.isEmpty { tools.append(.commands) }
+        if !skillSuggestions.isEmpty { tools.append(.skills) }
+        if searchFilePaths != nil { tools.append(.files) }
+        return tools
+    }
+
+    private var showsStartTools: Bool {
+        showsSetupControls && draftMessage.isEmpty && quotes.isEmpty && pendingAttachments.isEmpty
+            && composerStatus == nil && !availableTools.isEmpty
+    }
+
+    private var startTools: some View {
+        ComposerToolButtons(tools: availableTools, onSelect: startSearch)
+    }
+
+    private func startSearch(_ tool: ComposerTool) {
+        guard availableTools.contains(tool) else { return }
+        toolSearch = ComposerToolSearch(tool: tool, draft: draftMessage, selection: composerSelection.range)
+        isFocused = false
+    }
+
+    private func finishToolSearch(inserting token: String? = nil, filePath: String? = nil) {
+        guard let search = toolSearch else { return }
+        toolSearch = nil
+        guard !isReadOnly, search.draft == draftMessage else { return }
+        if let token, availableTools.contains(search.tool), let result = search.inserting(token, into: draftMessage) {
+            editDraft(result.draft)
+            composerSelection = composerSelection.moved(to: result.selection)
+            if let filePath { onSelectFileReference(filePath) }
+            ChatHaptics.autocompleteAccepted(isEnabled: isHapticsEnabled)
+        } else {
+            composerSelection = composerSelection.moved(to: search.selection)
+        }
+        isCardOpen = true
+        isFocused = true
+    }
+
+    private var composerContent: some View {
+        VStack(spacing: 0) {
+            if let search = toolSearch {
+                VStack(spacing: 0) {
+                    suggestions
+                        .environment(\.showsComposerShortcutSearch, true)
+                        .layoutPriority(-1)
+                    Divider()
+                    ComposerToolField(
+                        search: search,
+                        text: Binding(get: { toolSearch?.text ?? "" }, set: { toolSearch?.text = $0 }),
+                        onClose: { finishToolSearch() }
+                    )
+                }
+                .modifier(ChatComposerSurfaceStyle(isExpanded: true))
+            } else {
+                suggestions
+                    .padding(.bottom, 6)
+                    .transition(ChatMotion.bottomOverlayTransition(reduceMotion: reduceMotion))
+                    .animation(ChatMotion.quickState(reduceMotion: reduceMotion), value: showsSlashAutocomplete)
+                    .animation(ChatMotion.quickState(reduceMotion: reduceMotion), value: showsFileAutocomplete)
+                    .layoutPriority(-1)
+
+                if showsSetupControls {
+                    if showsStartTools { startTools }
+                    newChatControls
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .padding(.bottom, 4)
+                        .transition(.opacity)
+                }
+            }
+
+            composerSurface
+                .frame(height: toolSearch == nil ? nil : 0)
+                .opacity(toolSearch == nil ? 1 : 0)
+                .allowsHitTesting(toolSearch == nil)
+                .accessibilityHidden(toolSearch != nil)
+                .preference(key: ComposerHidesResponseStop.self, value: toolSearch != nil || isDictating)
+        }
+    }
+
     private var composerWithLifecycle: some View {
         VStack(spacing: 6) {
             if voiceNoteRecorder.isRecording {
@@ -449,7 +615,7 @@ struct MessageComposerView: View {
                 )
                 .padding(.horizontal, 16)
             } else if let voiceNoteStatus {
-                ComposerVoiceStatusView(status: voiceNoteStatus)
+                ComposerVoiceStatusView(status: voiceNoteStatus, onDismiss: voiceNoteRecorder.dismissError)
             } else if let voiceStatus {
                 ComposerVoiceStatusView(status: voiceStatus, onDismiss: voiceInput.dismissError)
             } else if let composerStatus {
@@ -460,115 +626,38 @@ struct MessageComposerView: View {
                     fixPrompt: composerStatus.fixPrompt,
                     onCancel: composerStatus.onCancel,
                     onFix: composerStatus.onFix,
-                    onDismiss: composerStatus.onDismiss
+                    onDismiss: composerStatus.onDismiss,
+                    hasFailedAttachment: attachmentTransfer?.failed != nil && composerStatus.text == errorMessage
                 )
             }
 
-            Group {
-                if let fileTrigger, let botMentions {
-                    botAutocomplete(fileTrigger, mentions: botMentions)
-                } else if let fileTrigger, let searchFilePaths {
-                    FilePathAutocompleteView(
-                        query: fileTrigger.query,
-                        search: filePathSearch,
-                        load: searchFilePaths,
-                        onSelect: applyFileCompletion
-                    )
-                    .padding(.horizontal)
-                    .transition(ChatMotion.bottomOverlayTransition(reduceMotion: reduceMotion))
-                } else if let slashQuery {
-                    SlashCommandAutocompleteView(
-                        query: slashQuery,
-                        selectedModelID: selectedModelID,
-                        modelGroups: modelGroups,
-                        workspaceRoots: workspaceRoots,
-                        workspaceSuggestions: workspaceSuggestions,
-                        personalitySuggestions: personalitySuggestions,
-                        skillSuggestions: skillSuggestions,
-                        agentCommands: agentCommands,
-                        skillsOnly: showsSlashAutocompleteSkillsOnly,
-                        selectedReasoningEffort: selectedReasoningEffort,
-                        scope: slashScope,
-                        reasoningLevels: slashScope.isHermes
-                            ? supportedReasoningEfforts ?? [] : SlashCommandCatalog.reasoningLevels,
-                        hostCompletion: hostSlashCompletion,
-                        onSelectCommand: { command in
-                            pickCompletion("/\(command.name) ")
-                        },
-                        onSelectSkillCommand: { skill in
-                            pickCompletion("/\(skill.slashName) ")
-                        },
-                        onSelectAgentCommand: { command in
-                            pickCompletion("/\(command.name) ")
-                        },
-                        onSelectSkillSubArg: { skill in
-                            pickCompletion("/skills \(skill.slashName) ")
-                        },
-                        onSelectSubArg: { subArg in
-                            pickCompletion("/\(parsedSlashQuery.commandName) \(subArg)")
-                        },
-                        onSelectHostArgument: { item in
-                            if let completion = hostSlashCompletion, let trigger = slashTrigger,
-                               completion.applies(to: trigger.text) {
-                                pickCompletion(completion.applying(item))
-                            }
-                        }
-                    )
-                    .padding(.horizontal)
-                    .transition(ChatMotion.bottomOverlayTransition(reduceMotion: reduceMotion))
-                }
-            }
-            .animation(ChatMotion.quickState(reduceMotion: reduceMotion), value: showsSlashAutocomplete)
-            .animation(ChatMotion.quickState(reduceMotion: reduceMotion), value: showsFileAutocomplete)
-            .layoutPriority(-1)
-
-            if showsNewChatControls, showsConfigurationControls, !viewportIsShort {
-                newChatControlsRow
-                    .padding(.horizontal)
-                    .transition(.opacity)
-            }
-
-            composerSurface
-                .padding(.horizontal)
-                .zIndex(1)
-
-            if isExpanded {
-                Group {
-                    if isDictating {
-                        dictationRow.transition(.opacity)
-                    } else {
-                        toolbarRow.transition(.asymmetric(
-                            insertion: .opacity.animation(reduceMotion ? nil : .easeIn(duration: 0.12).delay(0.14)),
-                            removal: .opacity
-                        ))
-                    }
-                }
-                    .animation(ChatMotion.quickState(reduceMotion: reduceMotion), value: isDictating)
-                    .padding(.horizontal)
-                    .padding(.top, 8)
-                    .frame(maxWidth: .infinity)
-                    .background(
-                        Color(.appCanvas)
-                            .padding(.top, -10)
-                            .padding(.bottom, -12)
-                            .ignoresSafeArea(edges: .bottom)
-                    )
-                    .transition(.opacity)
-            }
+            composerContent
+                .padding(.horizontal, 13)
         }
         .animation(isExpanded ? ChatMotion.keyboard(reduceMotion: reduceMotion)
-            : ChatMotion.composerChrome(reduceMotion: reduceMotion), value: isExpanded)
-        .background(
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear {
-                        onHeightChange(proxy.size.height, isResting)
-                    }
-                    .onChange(of: proxy.size.height) { _, newHeight in
-                        onHeightChange(newHeight, isResting)
-                    }
+            : ChatMotion.composerChrome(reduceMotion: reduceMotion), value: usesCardLayout)
+        .padding(.bottom, keyboardIsVisible || (isFocused && viewportIsShort) ? 10 : 0)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            onHeightChange(height, isResting)
+        }
+        .background(alignment: .bottom) {
+            if keyboardIsVisible {
+                LinearGradient(
+                    stops: [
+                        .init(color: Color(.appCanvas).opacity(0), location: 0),
+                        .init(color: Color(.appCanvas), location: 0.8)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 60)
+                .allowsHitTesting(false)
             }
-        )
+        }
+        .background {
+            if canShowStartMark && showsStartTools && toolSearch == nil && botMentions == nil {
+                ComposerStartMark(tint: HeaderLogoColor.color(for: headerLogoColorHex))
+            }
+        }
         .background {
             HermexKeyboardRetainingOverlay(isPresented: showMediaPicker) {
                 HermexAttachmentPickerView(
@@ -581,6 +670,8 @@ struct MessageComposerView: View {
                     onChooseFiles: {
                         presentFilesAfterMediaPickerDismisses = true
                     },
+                    tools: availableTools,
+                    onChooseTool: startSearch,
                     onRecordVoiceNote: isVoiceNoteRecordingDisabled ? nil : { startVoiceNoteRecording(isHeld: false) },
                     onExpand: prepareForComposerPresentation,
                     onAdd: { media in
@@ -633,13 +724,20 @@ struct MessageComposerView: View {
             await onCompleteHostSlashArgument(hostSlashArgumentText)
         }
         .task(id: AppLock.shared.isLocked) {
-            if AppLock.shared.isLocked { voiceInput.suspend() }
-            else if scenePhase == .active { voiceInput.resume() }
+            if AppLock.shared.isLocked {
+                voiceInput.suspend()
+                cancelVoiceNote()
+            } else if scenePhase == .active {
+                voiceInput.resume()
+            }
             autoStartVoiceInputIfNeeded()
         }
         .onChange(of: sessionID) { _, _ in
             restoresFocusAfterDictation = false
             voiceInput.stopBeforeSubmittingDraft()
+            cancelVoiceNote()
+            voiceNoteRecorder.dismissError()
+            voiceInput.dismissError()
         }
         .onChange(of: isDictating) { _, isDictating in
             if !isDictating { restoreFocusAfterDictation() }
@@ -682,11 +780,18 @@ struct MessageComposerView: View {
 
     var body: some View {
         composerWithLifecycle
-        .sheet(isPresented: isModelSettingsPresented, onDismiss: restoreFocusAfterPresentationIfNeeded) {
-            modelSettingsSheet
+        .sheet(isPresented: $modelSelector.isPresented, onDismiss: restoreFocusAfterPresentationIfNeeded) {
+            if !modelSelector.showsSettings, let draft = modelSelector.catalog {
+                allModelsPicker(draft, onSelect: selectModel)
+            } else {
+                modelSettingsSheet
+            }
         }
-        .onChange(of: isModelSettingsPresented.wrappedValue) { _, isPresented in
-            if isPresented { prepareForComposerPresentation() }
+        .onChange(of: modelSelector.isPresented, initial: true) {
+            guard modelSelector.isPresented else { return }
+            if isFocused { modelSelector.restoresComposerFocus = true }
+            shouldRestoreFocusAfterPresentation = modelSelector.restoresComposerFocus
+            isFocused = false
         }
         .sheet(isPresented: $showsWorkspaceSheet, onDismiss: restoreFocusAfterPresentationIfNeeded) {
             workspacePickerSheet()
@@ -788,13 +893,41 @@ struct MessageComposerView: View {
             }
         }
         .onAppear { isCardOpen = isFocused }
+        .onChange(of: attachmentTransfer?.currentIndex != nil && dynamicTypeSize.isAccessibilitySize) { _, uploading in
+            if uploading { isFocused = false }
+        }
+        .onChange(of: editorPosition != nil, initial: true) { _, ready in
+            guard ready, !isReadOnly, let position = editorPosition?.wrappedValue, position.draft == draftMessage else { return }
+            composerSelection = composerSelection.moved(to: position.selection)
+            expandsDraft = position.expanded
+            if let search = position.search, access.allowsHostControls {
+                toolSearch = search
+            } else if position.focused, !modelSelector.isPresented {
+                isFocused = true
+                isCardOpen = true
+            }
+        }
+        .onChange(of: currentEditorPosition) { _, position in
+            editorPosition?.wrappedValue = position
+        }
+        .onChange(of: toolSearch != nil && !access.allowsHostControls) { _, invalid in
+            if invalid { toolSearch = nil }
+        }
+        .onChange(of: draftMessage) { _, draft in
+            if let toolSearch, toolSearch.draft != draft { self.toolSearch = nil }
+        }
+        .onChange(of: draftMessage.isEmpty) { _, empty in
+            if empty { expandsDraft = false }
+        }
         .onChange(of: isFocused) { _, focused in
             cardFallback?.cancel()
             guard focused else {
+                if !shouldRestoreFocusAfterPresentation && toolSearch == nil { expandsDraft = false }
                 isCardOpen = false
                 return
             }
-            if keyboardIsVisible {
+            if keyboardIsVisible || toolSearch != nil {
+                toolSearch = nil
                 isCardOpen = true
             } else {
                 let fallback = DispatchWorkItem { isCardOpen = isFocused }
@@ -812,6 +945,11 @@ struct MessageComposerView: View {
         }
         .onAppear {
             favoriteModelKeys = ModelFavoritesStore(server: server).favoriteKeys
+        }
+        .onChange(of: modelGroups, initial: true) {
+            modelsByKey = modelGroups.catalogOptionsByFavoriteKey()
+        }
+        .onChange(of: modelHistoryUpdate, initial: true) {
             recentModelKeys = ModelRecentsStore(server: server).recentKeys
         }
         .onDisappear {
@@ -821,12 +959,19 @@ struct MessageComposerView: View {
             cancelScheduledSendChoices()
             cardFallback?.cancel()
         }
-        .padding(.bottom, keyboardIsVisible ? 10 : 0)
         .animation(ChatMotion.keyboard(reduceMotion: reduceMotion), value: keyboardIsVisible)
     }
 
+    private var currentEditorPosition: ComposerEditorPosition? {
+        guard editorPosition != nil else { return nil }
+        return ComposerEditorPosition(
+            draft: draftMessage, selection: toolSearch?.selection ?? composerSelection.range,
+            focused: isFocused, expanded: expandsDraft, search: toolSearch
+        )
+    }
+
     private var isResting: Bool {
-        !isExpanded && !voiceNoteRecorder.isRecording && voiceNoteStatus == nil && voiceStatus == nil
+        toolSearch == nil && !usesCardLayout && !voiceNoteRecorder.isRecording && voiceNoteStatus == nil && voiceStatus == nil
             && composerStatus == nil
     }
 
@@ -841,11 +986,54 @@ struct MessageComposerView: View {
         voiceInput.state != .idle
     }
 
+    private var showsSetupControls: Bool {
+        guard !fillsViewport, showsNewChatControls, showsConfigurationControls, !isDictating, !showsSlashAutocomplete,
+              !showsFileAutocomplete, !voiceNoteRecorder.isRecording, voiceStatus == nil, voiceNoteStatus == nil else { return false }
+        return !viewportIsShort || (quotes.isEmpty && pendingAttachments.isEmpty && composerStatus == nil)
+    }
+
+    private var usesCardLayout: Bool {
+        isExpanded || !pendingAttachments.isEmpty || !draftMessage.isEmpty
+    }
+
+    private var canExpandDraft: Bool {
+        !isReadOnly && !isDictating && !isSending && !draftMessage.isEmpty && !showsSlashAutocomplete
+            && !showsFileAutocomplete && !voiceNoteRecorder.isRecording && composerStatus == nil
+            && voiceStatus == nil && voiceNoteStatus == nil
+    }
+
+    private var fillsViewport: Bool { expandsDraft && isExpanded && canExpandDraft }
+
+    private var expansionButton: some View {
+        Button {
+            withAnimation(ChatMotion.quickState(reduceMotion: reduceMotion)) {
+                expandsDraft.toggle()
+                if expandsDraft {
+                    isCardOpen = true
+                    isFocused = true
+                }
+                composerSelection = composerSelection.moved(to: composerSelection.range)
+            }
+        } label: {
+            Image(systemName: fillsViewport ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.appSecondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.chatTactile(.compactControl))
+        .accessibilityLabel(fillsViewport ? Text("Collapse draft") : Text("Expand draft"))
+    }
+
     private var composerSurface: some View {
-        VStack(spacing: 0) {
-            if isExpanded {
+        let showsCard = usesCardLayout && toolSearch == nil
+        let showsPill = !usesCardLayout && toolSearch == nil
+        return VStack(spacing: 0) {
+            if showsCard {
                 ComposerAttachmentStripView(
                     attachments: pendingAttachments,
+                    transfer: attachmentTransfer,
+                    sendingAttachmentIDs: sendingAttachmentIDs,
                     onRemove: onRemoveAttachment,
                     onPreview: onPreviewAttachment
                 )
@@ -853,8 +1041,8 @@ struct MessageComposerView: View {
             }
 
             HStack(alignment: .center, spacing: 4) {
-                if !isExpanded {
-                    plusButton(usesGlass: false)
+                if showsPill && !access.isOffline {
+                    plusButton
                 }
 
                 ComposerTextInputView(
@@ -862,11 +1050,11 @@ struct MessageComposerView: View {
                     selection: $composerSelection,
                     isFocused: $isFocused,
                     inputHeight: $textInputHeight,
-                    measuredHeight: $textFieldHeight,
                     isDisabled: isReadOnly,
                     isCollapsed: !isExpanded,
+                    isSearching: toolSearch != nil,
                     keyboardCommands: keyboardCommands,
-                    verticalPadding: 12,
+                    verticalPadding: 11,
                     chipSkills: skillSuggestions,
                     chipFilePaths: chipFilePaths,
                     chipBots: botMentions?.chipReferences(avatars: mentionAvatars) ?? [:],
@@ -883,59 +1071,75 @@ struct MessageComposerView: View {
                     onRemoveQuote: removeQuote,
                     recallLastSentText: recallLastSentText,
                     onPasteLargeText: onPasteLargeText,
-                    collapsedHorizontalPadding: 4
+                    collapsedHorizontalPadding: usesCardLayout || access.isOffline ? 16 : 4,
+                    collapsedLineLimit: usesCardLayout ? 2 : 1,
+                    fillsViewport: fillsViewport
                 )
                 .allowsHitTesting(!isDictating)
 
-                if !isExpanded {
-                    ComposerAttachmentPillPreview(
-                        attachments: pendingAttachments,
-                        onPreview: onPreviewAttachment
-                    )
+                if showsCard && !isExpanded && canExpandDraft {
+                    expansionButton
+                }
 
-                    if showsConfigurationControls {
-                        modelEffortControl(showsTitle: false)
+                if showsPill {
+                    let showsAction = access.isOffline || isWaitingForStream || isSending || isCompressingSession
+                    if showsConfigurationControls && !access.isOffline {
+                        let showsName = !showsAction && dynamicTypeSize <= .xLarge
+                        modelEffortControl(showsName ? .resting : .icon)
+                            .frame(maxWidth: showsName ? 172 : nil, alignment: .trailing)
                     }
 
-                    voiceControlButton
-
-                    actionButton
+                    if !access.isOffline || voiceNoteRecorder.isRecording { voiceControlButton }
+                    if showsAction { actionButton }
                 }
             }
-            .padding(.horizontal, isExpanded ? 0 : pillInset)
-            .padding(.vertical, isExpanded ? 0 : pillInset)
+            .padding(.horizontal, usesCardLayout ? 0 : pillInset)
+            .padding(.vertical, usesCardLayout ? 0 : pillInset)
+
+            if showsCard {
+                Group {
+                    if isDictating {
+                        dictationRow
+                    } else {
+                        toolbarRow
+                    }
+                }
+                .animation(ChatMotion.quickState(reduceMotion: reduceMotion), value: isDictating)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 6)
+                .transition(.opacity)
+            }
         }
-        .padding(.top, isExpanded ? 2 : 0)
-        .padding(.bottom, isExpanded ? 4 : 0)
-        .modifier(ChatComposerSurfaceStyle(isExpanded: isExpanded))
+        .padding(.top, usesCardLayout ? 2 : 0)
+        .modifier(ChatComposerSurfaceStyle(isExpanded: usesCardLayout, fillsViewport: fillsViewport))
     }
 
     private var toolbarRow: some View {
-        HStack(alignment: .center, spacing: 8) {
-            plusButton(usesGlass: true)
-
-            if showsConfigurationControls {
-                modelEffortControl(showsTitle: true)
+        HStack(alignment: .center, spacing: 4) {
+            if !access.isOffline {
+                plusButton
+                if showsConfigurationControls {
+                    modelEffortControl(dynamicTypeSize.isAccessibilitySize ? .resting : .expanded)
+                }
             }
 
             Spacer(minLength: 0)
-
-            voiceControlButton
-
+            if canExpandDraft && isExpanded && (expandsDraft || textInputHeight > (viewportIsShort ? 44 : 72)) {
+                expansionButton
+            }
+            if !access.isOffline || voiceNoteRecorder.isRecording { voiceControlButton }
             actionButton
         }
     }
 
-    private var newChatControlsRow: some View {
-        HStack(alignment: .center, spacing: 8) {
+    private var newChatControls: some View {
+        HStack(spacing: 4) {
             workspaceSelector
-
             gitBranchPicker
-
-            profileSelector(onSelect: onSelectProfile)
-
             Spacer(minLength: 0)
+            profileSelector(onSelect: onSelectProfile)
         }
+        .font(AppFont.footnote())
     }
 
     private var composerPromptCache: PromptCacheClock? {
@@ -951,9 +1155,21 @@ struct MessageComposerView: View {
         ChatSettingsSheet(
             workspaceTitle: workspaceTitle,
             isWorkspaceDisabled: isConfigurationControlDisabled,
+            onFind: onFindInChat.map { action in
+                {
+                    shouldRestoreFocusAfterPresentation = false
+                    closeChatSettings { action(.messages) }
+                }
+            },
             profileNote: nil,
             contextSnapshot: contextWindowSnapshot,
             promptCache: promptCacheWarmUntil.map(PromptCacheClock.init),
+            loadContextBreakdown: loadContextBreakdown,
+            promptJump: promptJump,
+            onJumpToPrompt: {
+                shouldRestoreFocusAfterPresentation = false
+                closeChatSettings { onFindInChat?(.prompts) }
+            },
             workspacePicker: { workspacePickerSheet(perform: closeChatSettings(then:)) },
             profileControl: {
                 profileSelector { profile in closeChatSettings { onSelectProfile(profile) } }
@@ -1012,7 +1228,7 @@ struct MessageComposerView: View {
             isRecordingVoiceNote: voiceNoteRecorder.isRecording,
             supportsVoiceNotes: showsSessionControls,
             onTap: toggleVoiceInput,
-            onRecordingStart: { startVoiceNoteRecording() },
+            onRecordingStart: startVoiceNoteRecording(isHeld:),
             onRecordingDragChanged: { height in
                 guard voiceNoteIsHeld else { return }
                 voiceNoteCancelArmed = ComposerVoiceNoteGesture.isCancelArmed(dragTranslationHeight: height)
@@ -1020,17 +1236,33 @@ struct MessageComposerView: View {
             onRecordingEnd: { height in
                 guard voiceNoteIsHeld else { return }
                 finishVoiceNote(translationHeight: height)
+            },
+            onRecordingDetached: {
+                voiceNoteIsHeld = false
+                voiceNoteCancelArmed = false
+                voiceNoteStart?.cancel()
             }
         )
     }
 
     private var actionButton: some View {
         Button(action: actionButtonPressed) {
-            actionButtonLabel
-                .frame(width: circleSize, height: circleSize)
-                .background(actionButtonBackground)
-                .foregroundStyle(actionButtonForeground)
-                .clipShape(Circle())
+            Group {
+                if sendButton.waitsForConnection && usesCardLayout {
+                    Label(sendButton.accessibilityLabel, systemImage: sendButton.systemName)
+                        .font(AppFont.subheadline(weight: .semibold))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: circleSize)
+                } else {
+                    actionButtonLabel
+                        .frame(width: circleSize, height: circleSize)
+                }
+            }
+            .background(actionButtonBackground)
+            .foregroundStyle(actionButtonForeground)
+            .clipShape(Capsule())
         }
         .buttonStyle(.chatTactile(.icon))
         .simultaneousGesture(sendHoldGesture)
@@ -1052,7 +1284,7 @@ struct MessageComposerView: View {
                 .scaleEffect(0.9)
         } else {
             Image(systemName: sendButton.systemName)
-                .font(.system(size: actionIconSize, weight: .semibold))
+                .font(.system(size: min(actionIconSize + 2, 24), weight: .semibold))
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         }
     }
@@ -1108,7 +1340,7 @@ struct MessageComposerView: View {
     }
 
     private func loadSlashAutocompleteSubArgsIfNeeded() async {
-        guard showsSlashAutocomplete else {
+        guard showsSlashAutocomplete, toolSearch == nil else {
             return
         }
 
@@ -1131,26 +1363,18 @@ struct MessageComposerView: View {
         }
     }
 
-    private func plusButton(usesGlass: Bool) -> some View {
+    private var plusButton: some View {
         Button {
             showMediaPicker = true
         } label: {
-            let icon = Image(systemName: "plus")
-                .font(.system(size: plusIconSize, weight: .medium))
-                .foregroundStyle(metaControlColor)
+            Image(systemName: "plus")
+                .font(.system(size: min(plusIconSize, 26), weight: .medium))
+                .foregroundStyle(.appPrimary)
                 .frame(width: circleSize, height: circleSize)
-            if usesGlass {
-                icon
-                    .adaptiveGlass(.regular, isInteractive: true, fallbackMaterial: .ultraThinMaterial, in: Circle())
-                    .clipShape(Circle())
-            } else {
-                icon.contentShape(Circle())
-            }
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .tint(metaControlColor)
+        .buttonStyle(.chatTactile(.icon))
         .disabled(!controlGate.allowsAttaching)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Composer options")
     }
 
@@ -1164,6 +1388,7 @@ struct MessageComposerView: View {
                 isSwitching: gitViewModel.isSwitchingBranch,
                 isDisabled: holdsHostControls || isWaitingForStream || gitViewModel.isWriteLocked,
                 allowsCreate: gitViewModel.supportsSync,
+                onOpenSheet: onOpenGitBranches,
                 onSelect: { if !holdsHostControls { onSelectGitBranch($0) } },
                 onCreate: { if !holdsHostControls { onCreateGitBranch($0) } },
                 onRefresh: onRefreshGitBranches,
@@ -1207,31 +1432,89 @@ struct MessageComposerView: View {
         )
     }
 
-    private func modelEffortControl(showsTitle: Bool) -> some View {
+    private func modelEffortControl(_ presentation: ComposerModelLabelPresentation) -> some View {
         ComposerModelLabelButton(
-            showsTitle: showsTitle,
+            presentation: presentation,
             selection: currentModelEffortSelection,
             isDisabled: !controlGate.allowsModelSettings(approvals: approvals),
-            color: metaControlColor,
-            controlFont: metaControlFont,
+            color: Color(.appText),
+            controlFont: AppFont.subheadline(weight: .semibold),
             chevronFont: metaChevronFont,
             promptCache: composerPromptCache
         ) {
-            isModelSettingsPresented.wrappedValue = true
+            showModelSettings()
+        } shortcuts: {
+            if controlGate.allowsConfiguration {
+                ComposerModelShortcuts(
+                    groups: modelGroups,
+                    favorites: alternativeFavorites,
+                    recents: alternativeRecents,
+                    keyboardIsVisible: keyboardIsVisible,
+                    onSelect: selectModel
+                )
+                Button {
+                    modelSelector.catalog = ModelPickerDraft()
+                } label: {
+                    Label("All models", systemImage: "magnifyingglass")
+                }
+            }
+            if controlGate.allowsModelSettings(approvals: approvals) {
+                Button(action: showModelSettings) {
+                    Label("Model settings", systemImage: "slider.horizontal.3")
+                }
+            }
         }
     }
 
+    private enum ModelHistoryUpdate: Equatable {
+        case hermes(Int)
+        case webUI(ModelFavoriteKey?)
+    }
+
+    private var modelHistoryUpdate: ModelHistoryUpdate {
+        if let modelConfirmationControls { return .hermes(modelConfirmationControls.modelPickRevision) }
+        return .webUI(selectedModelID.map { ModelFavoriteKey(modelID: $0, providerID: selectedModelProviderID) })
+    }
+
+    private func isAlternative(_ option: ModelCatalogOption) -> Bool {
+        !option.matchesSelection(modelID: selectedModelID, providerID: selectedModelProviderID)
+    }
+
+    private func savedModel(_ key: ModelFavoriteKey) -> ModelCatalogOption {
+        modelsByKey[key] ?? key.fallbackOption
+    }
+
+    private var alternativeFavorites: [ModelCatalogOption] {
+        favoriteModelKeys.map(savedModel).filter(isAlternative)
+    }
+
+    private var alternativeRecents: [ModelCatalogOption] {
+        recentModelKeys.filter { !favoriteModelKeys.contains($0) }.map(savedModel).filter(isAlternative)
+    }
+
+    private func toggleModelFavorite(_ option: ModelCatalogOption) {
+        favoriteModelKeys = ModelFavoritesStore(server: server).toggleFavorite(for: option)
+    }
+
+    private func showModelSettings() {
+        modelSelector.startsCompact = alternativeFavorites.isEmpty && alternativeRecents.isEmpty
+        modelSelector.isPresented = true
+    }
+
     private var modelSettingsSheet: some View {
-        ModelSettingsSheet(
-            selection: currentModelEffortSelection,
-            providerName: modelGroups.first { $0.allModels.contains(selectedModelOption) }?.name,
-            favorites: ModelFavoritesStore.visibleFavoriteOptions(in: modelGroups, favoriteKeys: favoriteModelKeys),
-            recents: ModelRecentsStore.visibleRecentOptions(
-                in: modelGroups, recentKeys: recentModelKeys, favoriteKeys: favoriteModelKeys
-            ),
+        let selection = currentModelEffortSelection
+        return ModelSettingsSheet(
+            selection: selection,
+            groups: modelGroups,
+            startsCompact: modelSelector.startsCompact,
+            isFavorite: selectedModelID?.isEmpty == false ? favoriteModelKeys.contains(selection.model.favoriteKey) : nil,
+            onToggleFavorite: toggleModelFavorite,
+            favorites: alternativeFavorites,
+            recents: alternativeRecents,
             isDisabled: !controlGate.allowsConfigurationIgnoringUpdates,
             isUpdating: isUpdatingConfiguration,
             errorMessage: configurationErrorMessage,
+            showsCatalogError: modelConfirmationControls?.showsCatalogError == true,
             notice: configurationNotice,
             fastMode: fastMode,
             mayChangeFastMode: mayChangeFastMode,
@@ -1241,14 +1524,21 @@ struct MessageComposerView: View {
             onSelectFastMode: onSelectFastMode,
             onSetYolo: onSetYolo,
             onSelectApprovalMode: onSelectApprovalMode,
+            catalog: $modelSelector.catalog,
             allModelsPicker: allModelsPicker
         )
-        .modifier(HermesModelConfirmationModifier(controls: modelConfirmationControls))
+        .modifier(HermesModelConfirmationModifier(
+            controls: modelConfirmationControls,
+            isActive: { modelSelector.showsSettings && modelSelector.catalog == nil }
+        ))
     }
 
-    private func allModelsPicker(onSelect: @escaping (ModelCatalogOption) -> Void) -> some View {
+    private func allModelsPicker(_ draft: ModelPickerDraft, onSelect: @escaping (ModelCatalogOption) -> Void) -> some View {
         ModelPickerSheet(
             configuration: .composer,
+            draft: draft,
+            effortTitle: currentModelEffortSelection.effortTitle ?? String(localized: "Model settings"),
+            onShowSettings: modelSelector.showsSettings ? nil : showModelSettings,
             modelGroups: modelGroups,
             selectedModelID: selectedModelID,
             selectedModelProviderID: selectedModelProviderID,
@@ -1260,21 +1550,29 @@ struct MessageComposerView: View {
                     providerID: selectedModelProviderID
                 )
             },
+            loadStatus: draft.didRefresh ? .loaded : .loading,
             isSelectionDisabled: isConfigurationControlDisabled,
-            onSelect: onSelect,
-            onToggleFavorite: { option in
-                favoriteModelKeys = ModelFavoritesStore(server: server).toggleFavorite(for: option)
+            onSelect: { option in
+                draft.didSelect = true
+                onSelect(option)
             },
+            onToggleFavorite: toggleModelFavorite,
             onDeleteSavedCustom: { option in
                 favoriteModelKeys = ModelFavoritesStore(server: server).removeFavorite(for: option)
                 recentModelKeys = ModelRecentsStore(server: server).removeRecent(for: option)
             }
         )
         .themedPageBackground()
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+        .modifier(HermesModelConfirmationModifier(
+            controls: modelConfirmationControls,
+            isActive: { modelSelector.catalog === draft && !draft.didSelect }
+        ))
         .task {
+            guard !draft.didRefresh else { return }
             await onModelPickerOpen()
+            if !Task.isCancelled { draft.didRefresh = true }
         }
     }
 
@@ -1289,9 +1587,12 @@ struct MessageComposerView: View {
     }
 
     private var selectedModelOption: ModelCatalogOption {
-        let allModels = modelGroups.flatMap(\.allModels)
+        if let selectedModelID, let selectedModelProviderID,
+           let option = modelsByKey[ModelFavoriteKey(modelID: selectedModelID, providerID: selectedModelProviderID)] {
+            return option
+        }
         if let selectedModelID,
-           let match = allModels.firstMatchingSelection(
+           let match = modelGroups.lazy.flatMap(\.allModels).firstMatchingSelection(
                modelID: selectedModelID,
                providerID: selectedModelProviderID
            ) {
@@ -1307,7 +1608,7 @@ struct MessageComposerView: View {
     }
 
     private func selectModel(_ option: ModelCatalogOption) {
-        recentModelKeys = ModelRecentsStore(server: server).recordRecent(option)
+        guard controlGate.allowsConfiguration, isAlternative(option) else { return }
         onSelectModel(option)
     }
 
@@ -1317,12 +1618,18 @@ struct MessageComposerView: View {
             return (readOnlyMessage, false, nil, nil, nil, nil, nil)
         } else if let errorMessage, let onFixError {
             return (errorMessage, true, nil, nil, nil, onFixError, nil)
-        } else if access.isOffline {
+        } else if access.isOffline, sendBlock == .offline {
             return (ChatComposerSendBlock.offline.accessibilityValue, false, nil, nil, nil, nil, nil)
         } else if isWaitingForStream && isCancellingStream {
             return (String(localized: "Stopping response..."), false, nil, nil, nil, nil, nil)
         } else if isCompressingSession {
             return (String(localized: "Compressing context..."), false, nil, nil, nil, nil, nil)
+        } else if let transfer = attachmentTransfer, let index = transfer.currentIndex {
+            let file = transfer.files[index]
+            let status = file.mark == .preparing
+                ? String(localized: "Preparing \(index + 1) of \(transfer.files.count) · \(file.name)")
+                : String(localized: "Uploading \(index + 1) of \(transfer.files.count) · \(file.name)")
+            return (status, false, nil, nil, onCancelAttachmentUpload, nil, nil)
         } else if let uploadAttachmentErrorMessage {
             return (uploadAttachmentErrorMessage, true, nil, nil, nil, nil, onDismissUploadAttachmentError)
         } else if isSendingVoiceNote {
@@ -1337,7 +1644,7 @@ struct MessageComposerView: View {
             return (configurationErrorMessage, true, nil, nil, nil, nil, onDismissError)
         } else if let configurationNotice {
             return (configurationNotice, false, nil, nil, nil, nil, nil)
-        } else if isUpdatingConfiguration, !isModelSettingsPresented.wrappedValue {
+        } else if isUpdatingConfiguration, !modelSelector.isPresented {
             return (String(localized: "Updating composer settings..."), false, nil, nil, nil, nil, nil)
         }
 
@@ -1349,7 +1656,8 @@ struct MessageComposerView: View {
         return ComposerVoiceStatus(
             text: errorMessage,
             systemImage: "exclamationmark.triangle",
-            isError: true
+            isError: true,
+            deniedPermission: voiceInput.deniedPermission
         )
     }
 
@@ -1366,7 +1674,8 @@ struct MessageComposerView: View {
             return ComposerVoiceStatus(
                 text: errorMessage,
                 systemImage: "exclamationmark.triangle",
-                isError: true
+                isError: true,
+                deniedPermission: voiceNoteRecorder.microphoneDenied ? .microphone : nil
             )
         }
 
@@ -1457,7 +1766,8 @@ struct MessageComposerView: View {
             hasText: !trimmedDraftMessage.isEmpty,
             hasQuotes: !quotes.isEmpty,
             defaultBehavior: streamingSendBehavior,
-            stagedFilesDropSteer: uploadsAttachmentsOnSend && !pendingAttachments.isEmpty
+            stagedFilesDropSteer: uploadsAttachmentsOnSend && !pendingAttachments.isEmpty,
+            waitsForConnection: access.isOffline && sendBlock == nil
         )
     }
 
@@ -1557,7 +1867,9 @@ struct MessageComposerView: View {
 
     @MainActor
     private func toggleVoiceInput() {
-        guard !voiceNoteRecorder.isRecording else { return }
+        guard !voiceNoteRecorder.isRecording, !voiceNoteRecorder.isRequestingPermission else { return }
+        voiceNoteRecorder.dismissError()
+        if !voiceInput.isListening { ChatAudioPlaybackCenter.shared.active?.interruptPlayback() }
         voiceInput.transcribe = hermesTranscriber ?? apiClient?.dictationTranscriber
         voiceInput.providerPreference = ComposerSTTProviderPreference.storedValue(sttProviderPreferenceRawValue)
         restoresFocusAfterDictation = isFocused
@@ -1586,19 +1898,25 @@ struct MessageComposerView: View {
     }
 
     @MainActor
-    private func startVoiceNoteRecording(isHeld: Bool = true) {
-        guard !isVoiceNoteRecordingDisabled, !voiceNoteRecorder.isRecording else { return }
+    private func startVoiceNoteRecording(isHeld: Bool) {
+        guard scenePhase == .active, !AppLock.shared.isLocked, !isVoiceNoteRecordingDisabled,
+              voiceNoteRecorder.state == .idle else { return }
+        voiceInput.dismissError()
+        ChatAudioPlaybackCenter.shared.active?.interruptPlayback()
         voiceNoteIsHeld = isHeld
 
         if voiceInput.isListening {
             voiceInput.stopKeepingTranscript()
         }
         voiceNoteCancelArmed = false
-        Task { await voiceNoteRecorder.begin() }
+        voiceNoteStart?.cancel()
+        voiceNoteStart = Task { [voiceNoteRecorder] in await voiceNoteRecorder.begin() }
     }
 
     @MainActor
     private func finishVoiceNote(translationHeight: CGFloat) {
+        voiceNoteStart?.cancel()
+        voiceNoteStart = nil
         let shouldCancel = ComposerVoiceNoteGesture.isCancelArmed(dragTranslationHeight: translationHeight)
         voiceNoteCancelArmed = false
 
@@ -1613,12 +1931,14 @@ struct MessageComposerView: View {
 
     @MainActor
     private func cancelVoiceNote() {
+        voiceNoteStart?.cancel()
+        voiceNoteStart = nil
         voiceNoteCancelArmed = false
         voiceNoteRecorder.cancel()
     }
 
     private var canFocusTextView: Bool {
-        !isReadOnly && !isUploadingAttachment && uploadAttachmentErrorMessage == nil
+        toolSearch == nil && !modelSelector.isPresented && !isReadOnly && !isUploadingAttachment && uploadAttachmentErrorMessage == nil
     }
 
     private func prepareForComposerPresentation() {

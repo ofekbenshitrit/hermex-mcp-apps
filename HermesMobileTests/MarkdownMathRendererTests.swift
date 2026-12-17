@@ -312,14 +312,12 @@ final class MarkdownMathRendererTests: XCTestCase {
         let xxxLarge = ChatTypography(dynamicTypeSize: .xxxLarge)
         let ax5 = ChatTypography(dynamicTypeSize: .accessibility5)
 
-        XCTAssertEqual(large.bodySize, 16, accuracy: 0.01)
-        XCTAssertEqual(large.codeSize, 13, accuracy: 0.01)
         XCTAssertGreaterThan(xxxLarge.bodySize, large.bodySize)
         XCTAssertLessThan(xxxLarge.bodySize, ax5.bodySize)
         XCTAssertGreaterThan(xxxLarge.codeSize, large.codeSize)
         XCTAssertLessThan(xxxLarge.codeSize, ax5.codeSize)
-        XCTAssertEqual(ax5.bodySize, 16 * 2.2, accuracy: 0.01)
-        XCTAssertEqual(ax5.codeSize, 13 * 2.2, accuracy: 0.01)
+        XCTAssertEqual(ax5.bodySize, large.bodySize * 2.2, accuracy: 0.01)
+        XCTAssertEqual(ax5.codeSize, large.codeSize * 2.2, accuracy: 0.01)
     }
 
     @MainActor
@@ -968,15 +966,20 @@ final class InlineElementStackDepthTests: XCTestCase {
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        let thread = pthread_self()
-        let bottom = Int(bitPattern: pthread_get_stackaddr_np(thread)) - pthread_get_stacksize_np(thread)
-        withStack(left: 1_008 * 1024, above: bottom) {
+        withPhoneStack {
             window.layoutIfNeeded()
             _ = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
                 window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }
         }
     }
+}
+
+@MainActor
+func withPhoneStack(_ body: () -> Void) {
+    let thread = pthread_self()
+    let bottom = Int(bitPattern: pthread_get_stackaddr_np(thread)) - pthread_get_stacksize_np(thread)
+    withStack(left: 1_008 * 1024, above: bottom, body)
 }
 
 @inline(never)

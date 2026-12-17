@@ -8,6 +8,12 @@ A cancelled `.task` (for example the row scrolled off-screen mid-load) surfaces 
 
 Lives in: `HermesMobile/Features/Chat/InlineAudioPlayerView.swift`
 
+## Prepare an inline clip only on Play
+
+Loading a clip does not prepare the audio hardware; Play does. Pause and stop release only the session activation that clip made, so a clip that never played, or one whose activation failed, never deactivates audio another player owns.
+
+Lives in: `HermesMobile/Features/Chat/InlineAudioPlayerView.swift`
+
 ## Release the audio session on pause
 
 `InlineAudioPlayerModel` releases the shared `AVAudioSession` (`deactivateSession`, `.notifyOthersOnDeactivation`) on a manual pause too, so an audio app Hermex interrupted (Spotify, Podcasts) is told it can resume instead of staying blocked until the view disappears. If another clip takes over, its `activateSession()` immediately reclaims the session. If another clip is still playing, iOS refuses to deactivate a session with running I/O, so this never cuts off an active clip.
@@ -38,8 +44,8 @@ iOS shows Now Playing as Stopped right after a mid-play playback-rate change, so
 
 Lives in: `HermesMobile/Features/Chat/ChatViewModel.swift`, `HermesMobileTests/ChatViewModelSendTests.swift`
 
-## Measure Hermes TTS length in Unicode scalars
+## Leave shared audio alone on an ordinary chat exit
 
-A Hermes host splits text by Python's `len`, which counts Unicode scalars. `ServerTTSPolicy.shouldUseServerTTS` therefore measures a reply on a Hermes host in scalars, not Swift's `count`, so a reply whose characters combine several scalars ("é" as e + U+0301) is measured as the host measures it.
+Chat teardown calls `stopListening` even for text-only conversations. An idle exit or cancellation during speech preparation has no audio session or Now Playing controls to release. Releasing them anyway made navigation wait on audio hardware and could clear another player's controls. Listen deactivates the session only when its own playback activated it.
 
 Lives in: `HermesMobile/Features/Chat/ChatViewModel.swift`, `HermesMobileTests/ChatViewModelSendTests.swift`

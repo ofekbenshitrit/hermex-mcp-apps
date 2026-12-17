@@ -5,6 +5,7 @@ struct SettingsComposerPage: View {
     @AppStorage(SessionChatPreferences.dismissKeyboardKey) private var dismissKeyboardAfterSend = false
     @AppStorage(SessionChatPreferences.returnSendsKey) private var returnSends = false
     @AppStorage(ComposerSTTProviderPreference.storageKey) private var sttProviderPreferenceRawValue = ComposerSTTProviderPreference.defaultValue.rawValue
+    @AppStorage(HermesReplySpeech.enabledKey) private var readRepliesAloud = false
     @AppStorage(SectionVisibilitySettings.chatFilesKey) private var showsChatFilesButton = true
     @AppStorage(SectionVisibilitySettings.chatGitKey) private var showsChatGitControls = true
     @AppStorage(SessionChatPreferences.showsPromptCacheTimerKey) private var showsPromptCacheTimer = false
@@ -35,6 +36,7 @@ struct SettingsComposerPage: View {
                     )
                 }
             }
+            .id(SettingsTarget.sending)
 
             Section {
                 Picker(selection: $sttProviderPreferenceRawValue) {
@@ -47,7 +49,12 @@ struct SettingsComposerPage: View {
                         systemImage: "mic"
                     )
                 }
+
+                Toggle(isOn: $readRepliesAloud) {
+                    SettingsLabel(title: String(localized: "Read replies aloud"), systemImage: "speaker.wave.2")
+                }
             }
+            .id(SettingsTarget.dictation)
 
             Section {
                 Toggle(isOn: $showsChatFilesButton) {
@@ -62,6 +69,7 @@ struct SettingsComposerPage: View {
                     SettingsLabel(title: String(localized: "Prompt Cache Timer"), systemImage: "flame")
                 }
             }
+            .id(SettingsTarget.controls)
         }
         .settingsPage(String(localized: "Composer"))
     }
@@ -102,6 +110,7 @@ struct SettingsChatPage: View {
                     SettingsLabel(title: String(localized: "Position after response completes"), systemImage: "text.alignleft")
                 }
             }
+            .id(SettingsTarget.thinking)
 
             Section {
                 Toggle(isOn: $showsAssistantTurnTimestamps) {
@@ -120,6 +129,7 @@ struct SettingsChatPage: View {
                     )
                 }
             }
+            .id(SettingsTarget.messages)
 
             Section {
                 Toggle(isOn: $rtlChatLayoutEnabled) {
@@ -129,8 +139,10 @@ struct SettingsChatPage: View {
                     )
                 }
             }
+            .id(SettingsTarget.readingDirection)
 
             ApprovalSummarySettingsSection()
+                .id(SettingsTarget.approvals)
         }
         .settingsPage(String(localized: "Chat"))
     }
@@ -156,8 +168,10 @@ struct SettingsGeneralPage: View {
                     }
                 }
             }
+            .id(SettingsTarget.haptics)
 
             AppLockSection()
+                .id(SettingsTarget.privacy)
         }
         .settingsPage(String(localized: "General"))
     }
@@ -172,7 +186,7 @@ private struct AppLockSection: View {
 
         Section {
             Toggle(isOn: Binding(get: { lock.isEnabled }, set: { isOn in Task { await lock.setEnabled(isOn) } })) {
-                SettingsLabel(title: title(for: capability.method), systemImage: capability.method.systemImage)
+                SettingsLabel(title: String(localized: capability.method.settingsTitle), systemImage: capability.method.systemImage)
             }
             .disabled(lock.isAuthenticating || (!capability.hasPasscode && !lock.isEnabled))
             .onAppear { lock.refreshCapability() }
@@ -187,12 +201,14 @@ private struct AppLockSection: View {
                 : String(localized: "Set a passcode in iOS Settings to use this."))
         }
     }
+}
 
-    private func title(for method: AppLockCapability.Method) -> String {
-        switch method {
-        case .faceID: String(localized: "Require Face ID")
-        case .touchID: String(localized: "Require Touch ID")
-        case .passcode: String(localized: "Require Passcode")
+extension AppLockCapability.Method {
+    var settingsTitle: LocalizedStringResource {
+        switch self {
+        case .faceID: "Require Face ID"
+        case .touchID: "Require Touch ID"
+        case .passcode: "Require Passcode"
         }
     }
 }

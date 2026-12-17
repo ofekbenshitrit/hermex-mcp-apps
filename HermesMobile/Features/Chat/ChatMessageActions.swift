@@ -33,8 +33,8 @@ struct ChatMessageActionItem: Identifiable {
 
 extension Array where Element == ChatMessageActionItem {
     @MainActor
-    func uiMenu() -> UIMenu {
-        UIMenu(children: map { item in
+    func uiMenu(title: String = "") -> UIMenu {
+        UIMenu(title: title, children: map { item in
             let action = UIAction(title: item.title, image: UIImage(systemName: item.systemImage)) { _ in
                 item.perform()
             }
@@ -188,6 +188,9 @@ struct EditMessageSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @Binding var editDraft: String
+    var title: LocalizedStringKey = "Edit Message"
+    var submitTitle: LocalizedStringKey = "Send"
+    var footer: LocalizedStringKey?
     let onSubmit: () -> Void
 
     var body: some View {
@@ -198,9 +201,16 @@ struct EditMessageSheet: View {
                     .padding()
                     .scrollContentBackground(.hidden)
                     .background(Color(.appGroupedCanvas))
+                if let footer {
+                    Text(footer)
+                        .font(AppFont.footnote())
+                        .foregroundStyle(.appSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
             }
             .themedPageBackground()
-            .navigationTitle("Edit Message")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -209,9 +219,9 @@ struct EditMessageSheet: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Send") {
-                        dismiss()
+                    Button(submitTitle) {
                         onSubmit()
+                        dismiss()
                     }
                     .disabled(editDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }

@@ -73,6 +73,8 @@ enum HermesCall: Equatable, Sendable {
     case sessionRedirect(sessionID: String, text: String, fence: Fence? = nil)
     case sessionInterrupt(sessionID: String, fence: Fence? = nil, holdQueue: Bool = false)
     case promptCancel(profile: String, sessionID: String, admissionID: String)
+    case promptSteerQueued(profile: String, sessionID: String, admissionID: String)
+    case promptReplaceQueued(profile: String, sessionID: String, admissionID: String, submissionID: String, text: String)
     case promptResumeQueue(profile: String, sessionID: String)
     case promptResolveUnknown(sessionID: String, admissionID: String, fence: Fence)
     case fileAttach(sessionID: String, name: String, dataURL: String)
@@ -93,13 +95,14 @@ enum HermesCall: Equatable, Sendable {
     case configSet(sessionID: String, profile: String, setting: SessionSetting)
     case sessionCwdSet(sessionID: String, profile: String, cwd: String)
     case sessionControlRead(sessionID: String, profile: String)
+    case sessionContextBreakdown(sessionID: String, profile: String)
     case sessionControl(sessionID: String, profile: String, action: String)
 
     case commandsCatalog(sessionID: String)
     case commandDispatch(name: String, argument: String, sessionID: String)
     case completePath(word: String, sessionID: String, profile: String, timesOutLocally: Bool = false)
-    case completeFolder(word: String, profile: String)
-    case completeWorkspacePath(word: String, cwd: String, profile: String)
+    case completeFolder(word: String, profile: String, sessionID: String? = nil)
+    case completeWorkspacePath(word: String, cwd: String, profile: String, sessionID: String?)
     case completeSlash(text: String, sessionID: String)
     case slashExec(sessionID: String, command: String)
 
@@ -114,6 +117,8 @@ enum HermesCall: Equatable, Sendable {
     case subagentTail(sessionID: String, subagentID: String)
     case subagentInterrupt(sessionID: String, subagentID: String)
     case subagentSteer(sessionID: String, subagentID: String, text: String)
+    case processList(sessionID: String)
+    case processKill(sessionID: String, processID: String)
 
     case groupsCapabilities
     case groupsList(offset: Int)
@@ -339,6 +344,8 @@ enum HermesCall: Equatable, Sendable {
         case .sessionRedirect: return "session.redirect"
         case .sessionInterrupt: return "session.interrupt"
         case .promptCancel: return "prompt.cancel"
+        case .promptSteerQueued: return "prompt.steer_queued"
+        case .promptReplaceQueued: return "prompt.replace_queued"
         case .promptResumeQueue: return "prompt.resume_queue"
         case .promptResolveUnknown: return "prompt.resolve_unknown"
         case .clarifyRespond: return "clarify.respond"
@@ -359,6 +366,7 @@ enum HermesCall: Equatable, Sendable {
         case .configSet: return "config.set"
         case .sessionCwdSet: return "session.cwd.set"
         case .sessionControlRead: return "session.control.read"
+        case .sessionContextBreakdown: return "session.context_breakdown"
         case .sessionControl: return "session.control"
         case .commandsCatalog: return "commands.catalog"
         case .commandDispatch: return "command.dispatch"
@@ -372,6 +380,8 @@ enum HermesCall: Equatable, Sendable {
         case .subagentTail: return "subagent.tail"
         case .subagentInterrupt: return "subagent.interrupt"
         case .subagentSteer: return "subagent.steer"
+        case .processList: return "process.list"
+        case .processKill: return "process.kill"
         case .groupsCapabilities: return "groups.capabilities"
         case .groupsList: return "groups.list"
         case .groupsState: return "groups.state"
@@ -533,12 +543,16 @@ enum HermesCall: Equatable, Sendable {
         case .sessionInterrupt(let sessionID, _, true):
             return ["session_id": .string(sessionID), "hold_queue": .bool(true)]
         case .sessionInterrupt(let sessionID, _, false), .commandsCatalog(let sessionID), .subagentList(let sessionID),
-             .approvalPending(let sessionID):
+             .processList(let sessionID), .approvalPending(let sessionID):
             return ["session_id": .string(sessionID)]
         case .fileAttach(let sessionID, let name, let dataURL):
             return ["session_id": .string(sessionID), "name": .string(name), "data_url": .string(dataURL)]
-        case .promptCancel(let profile, let sessionID, let admissionID):
+        case .promptCancel(let profile, let sessionID, let admissionID),
+             .promptSteerQueued(let profile, let sessionID, let admissionID):
             return ["profile": .string(profile), "session_id": .string(sessionID), "admission_id": .string(admissionID)]
+        case .promptReplaceQueued(let profile, let sessionID, let admissionID, let submissionID, let text):
+            return ["profile": .string(profile), "session_id": .string(sessionID), "admission_id": .string(admissionID),
+                    "submission_id": .string(submissionID), "text": .string(text)]
         case .promptResumeQueue(let profile, let sessionID):
             return ["profile": .string(profile), "session_id": .string(sessionID)]
         case .promptResolveUnknown(let sessionID, let admissionID, let fence):
@@ -557,7 +571,8 @@ enum HermesCall: Equatable, Sendable {
             if Self.predatesSessionOwner(hostVersion) { params["session_id"] = .string(sessionID) }
             else { params["owner"] = .object(["type": .string("session"), "session_id": .string(sessionID)]) }
             return params
-        case .modelOptions(let sessionID, let profile), .sessionControlRead(let sessionID, let profile):
+        case .modelOptions(let sessionID, let profile), .sessionControlRead(let sessionID, let profile),
+             .sessionContextBreakdown(let sessionID, let profile):
             return ["session_id": .string(sessionID), "profile": .string(profile)]
         case .configuredModelOptions: return ["include_unconfigured": .bool(false)]
         case .profileModelOptions(let profile, let refresh):
@@ -592,9 +607,14 @@ enum HermesCall: Equatable, Sendable {
             return ["name": .string(name), "arg": .string(argument), "session_id": .string(sessionID)]
         case .completePath(let word, let sessionID, let profile, _):
             return ["word": .string(word), "session_id": .string(sessionID), "profile": .string(profile)]
-        case .completeFolder(let word, let profile): return ["word": .string(word), "profile": .string(profile)]
-        case .completeWorkspacePath(let word, let cwd, let profile):
-            return ["word": .string(word), "cwd": .string(cwd), "profile": .string(profile)]
+        case .completeFolder(let word, let profile, let sessionID):
+            var params: [String: BotJSON] = ["word": .string(word), "profile": .string(profile)]
+            if let sessionID { params["session_id"] = .string(sessionID) }
+            return params
+        case .completeWorkspacePath(let word, let cwd, let profile, let sessionID):
+            var params: [String: BotJSON] = ["word": .string(word), "cwd": .string(cwd), "profile": .string(profile)]
+            if let sessionID { params["session_id"] = .string(sessionID) }
+            return params
         case .completeSlash(let text, let sessionID): return ["text": .string(text), "session_id": .string(sessionID)]
         case .slashExec(let sessionID, let command): return ["session_id": .string(sessionID), "command": .string(command)]
         case .insightsGet(let days, let profile): return ["days": .number(Double(days)), "profile": .string(profile)]
@@ -624,6 +644,8 @@ enum HermesCall: Equatable, Sendable {
         case .subagentSteer(let sessionID, let subagentID, let text):
             return ["session_id": .string(sessionID), "subagent_id": .string(subagentID),
                     "text": .string(text.trimmingCharacters(in: .whitespacesAndNewlines))]
+        case .processKill(let sessionID, let processID):
+            return ["session_id": .string(sessionID), "process_id": .string(processID)]
         case .groupsList(let offset):
             return ["limit": .number(Double(Self.roomPageSize)), "offset": .number(Double(offset))]
         case .groupsState(let roomID), .groupsDisband(let roomID): return ["room_id": .string(roomID)]
@@ -692,7 +714,7 @@ enum HermesCall: Equatable, Sendable {
             valid = !runtime.isEmpty && !profile.isEmpty && focus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != true
         case .sessionTitle(let sessionID), .commandsCatalog(let sessionID), .subagentList(let sessionID),
              .sessionClose(let sessionID), .sessionUndo(let sessionID), .approvalPending(let sessionID),
-             .rollbackList(let sessionID):
+             .rollbackList(let sessionID), .processList(let sessionID):
             valid = !sessionID.isEmpty
         case .rollbackDiff(let runtime, let hash): valid = !runtime.isEmpty && !Self.isBlank(hash)
         case .rollbackRestore(let runtime, let hash, let filePath):
@@ -716,7 +738,8 @@ enum HermesCall: Equatable, Sendable {
         case .projectsUpdate(let profile, let id, let name, let color):
             valid = !profile.isEmpty && !id.isEmpty && !Self.isBlank(name) && color?.isEmpty != true
         case .projectsDelete(let profile, let id): valid = !profile.isEmpty && !id.isEmpty
-        case .completeFolder(let word, let profile): valid = HermesFolderCompletion.completes(word) && !profile.isEmpty
+        case .completeFolder(let word, let profile, let sessionID):
+            valid = HermesFolderCompletion.completes(word) && !profile.isEmpty && sessionID?.isEmpty != true
         case .configSet(let sessionID, _, let setting):
             switch setting {
             case .model(let value, _): valid = !sessionID.isEmpty && value.hasSuffix(" --session")
@@ -735,12 +758,14 @@ enum HermesCall: Equatable, Sendable {
             valid = !sessionID.isEmpty && Self.isSlashLine(command) && command.dropFirst().first?.isWhitespace == false
         case .completePath(let word, let sessionID, let profile, _):
             valid = !word.isEmpty && !word.contains(where: \.isWhitespace) && !sessionID.isEmpty && !profile.isEmpty
-        case .completeWorkspacePath(let word, let cwd, let profile):
-            valid = !word.isEmpty && !word.contains(where: \.isNewline) && !Self.isBlank(cwd) && !profile.isEmpty
+        case .completeWorkspacePath(let word, let cwd, let profile, let sessionID):
+            valid = !word.isEmpty && !word.contains(where: \.isNewline) && !Self.isBlank(cwd) && !profile.isEmpty && sessionID?.isEmpty != true
         case .subagentTail(let sessionID, let subagentID), .subagentInterrupt(let sessionID, let subagentID):
             valid = !sessionID.isEmpty && !subagentID.isEmpty
         case .subagentSteer(let sessionID, let subagentID, let text):
             valid = !sessionID.isEmpty && !subagentID.isEmpty && !Self.isBlank(text)
+        case .processKill(let sessionID, let processID):
+            valid = !Self.isBlank(sessionID) && !Self.isBlank(processID)
         case .connectionRespond(let sessionID, let opID, let answer):
             let answerIsValid: Bool
             switch answer {
@@ -754,6 +779,8 @@ enum HermesCall: Equatable, Sendable {
             valid = !sessionID.isEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && rowID > 0
         case .promptBtw(let sessionID, let text), .promptBackground(let sessionID, let text):
             valid = !sessionID.isEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .promptReplaceQueued(_, let sessionID, let admissionID, let submissionID, let text):
+            valid = !sessionID.isEmpty && !admissionID.isEmpty && !submissionID.isEmpty && !Self.isBlank(text)
         case .groupsList(let offset): valid = offset >= 0
         case .profileModelOptions(let profile, _): valid = !profile.isEmpty
         case .insightsGet(let days, let profile): valid = (1...365).contains(days) && !profile.isEmpty
@@ -779,9 +806,9 @@ enum HermesCall: Equatable, Sendable {
             valid = BotRoomRPC.validID(roomID) && BotRoomRPC.validID(eventID) && BotRoomRPC.validName(name)
         case .profilesList, .profilesGetAsset, .sessionList, .sessionResume, .sessionEventsSince, .sessionActiveList,
              .promptSubmit, .sessionSteer, .sessionRedirect, .sessionInterrupt, .fileAttach, .approvalRespond,
-             .promptCancel, .promptResumeQueue, .promptResolveUnknown, .clarifyRespond, .sessionMutate,
+             .promptCancel, .promptSteerQueued, .promptResumeQueue, .promptResolveUnknown, .clarifyRespond, .sessionMutate,
              .requestAnswer, .clarifyLock, .modelOptions, .configuredModelOptions, .sessionCwdSet, .sessionControlRead,
-             .sessionControl, .groupsCapabilities, .clientCapabilities:
+             .sessionContextBreakdown, .sessionControl, .groupsCapabilities, .clientCapabilities:
             valid = true
         }
         guard valid else { throw BotFailure.unsupported }

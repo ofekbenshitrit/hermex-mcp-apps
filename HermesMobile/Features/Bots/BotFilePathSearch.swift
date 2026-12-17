@@ -7,6 +7,7 @@ enum BotFilePathSearch {
     }
 
     static func panelWord(for query: String) -> String {
+        if query.isEmpty { return "@./" }
         guard searchesEveryFolder(query) else { return listingWord(for: query) }
         return "@file:" + query
     }
@@ -22,6 +23,7 @@ enum BotFilePathSearch {
     static func matches(from reply: BotJSON, browsing: Bool = false) -> [ComposerFilePathSearch.Match] {
         guard let items = reply["items"].list else { return [] }
 
+        var seen: Set<String> = []
         return items.compactMap { item in
             guard let text = item["text"].text, !text.isEmpty else { return nil }
             var path = text
@@ -35,7 +37,7 @@ enum BotFilePathSearch {
 
             guard !path.isEmpty, !path.hasPrefix("/"),
                   browsing || !path.contains(where: \.isWhitespace),
-                  !path.split(separator: "/").contains("..")
+                  !path.split(separator: "/").contains(".."), seen.insert(path).inserted
             else { return nil }
 
             return ComposerFilePathSearch.Match(

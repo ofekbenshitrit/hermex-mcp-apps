@@ -11,8 +11,6 @@ final class ChatTranscriptRenderBudgetTests: XCTestCase {
     }
 
     func testTextOnlyTicksReRenderOnlyTheStreamingRow() async throws {
-        try XCTSkipIf(ProcessInfo.processInfo.environment["HERMEX_CI"] != nil,
-                      "Local-only until #1516 makes the row skip deterministic")
         let streamClient = PacingSpySSEStreamingClient()
         let ticks = ManualRevealTicks()
         let viewModel = try makeViewModel(settledReplies: 20, streamClient: streamClient, revealTick: ticks.tick)
@@ -22,7 +20,7 @@ final class ChatTranscriptRenderBudgetTests: XCTestCase {
 
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         let window = host(BudgetTranscriptHost(viewModel: viewModel))
-        defer { window.isHidden = true; window.rootViewController = nil }
+        defer { window.isHidden = true; window.rootViewController = nil; streamClient.emit(.cancelled) }
 
         let didStart = await viewModel.sendMessage("Stream a long reply")
         XCTAssertTrue(didStart)
@@ -51,13 +49,12 @@ final class ChatTranscriptRenderBudgetTests: XCTestCase {
     }
 
     func testReasoningTicksReRenderOnlyTheActivityAnchor() async throws {
-        try XCTSkipIf(ProcessInfo.processInfo.environment["HERMEX_CI"] != nil,
-                      "Local-only until #1516 makes the row skip deterministic")
         let streamClient = PacingSpySSEStreamingClient()
         let ticks = ManualRevealTicks()
         let viewModel = try makeViewModel(settledReplies: 20, streamClient: streamClient, revealTick: ticks.tick)
         await viewModel.loadMessages()
         let settledRenderIDs = viewModel.displayedTranscriptMessages.map(\.renderID)
+        XCTAssertEqual(settledRenderIDs.count, 40, "Each settled turn must show its prompt and reply")
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         let window = host(BudgetTranscriptHost(viewModel: viewModel))
         defer { window.isHidden = true; window.rootViewController = nil; streamClient.emit(.cancelled) }
@@ -85,6 +82,48 @@ final class ChatTranscriptRenderBudgetTests: XCTestCase {
         XCTAssertGreaterThan(RenderProbe.count(renderID: anchor), 0)
         XCTAssertEqual(settledRenderIDs.reduce(0) { $0 + RenderProbe.count(renderID: $1) }, 0)
         XCTAssertEqual(viewModel.liveActivitySegments.map(\.kind), [.tools, .reasoning])
+    }
+
+    func testSettledReplyUsesTheLatestAskHermexHandlerWithoutRerendering() async throws {
+        let controls = TranscriptHostControls()
+        controls.attachmentLoadKey = 3
+        let (window, row) = try await hostSettledReply(controls: controls)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let reply = try XCTUnwrap(replies(in: window).first)
+        reply.selectAll(nil)
+        let selection = try XCTUnwrap(reply.selectedTextRange)
+        let passage = try XCTUnwrap(reply.text(in: selection))
+
+        RenderProbe.reset()
+        var quoted: String?
+        controls.onAskHermex = { quoted = $0 }
+        window.rootViewController?.view.setNeedsLayout()
+        window.layoutIfNeeded()
+        reply.askHermex(nil)
+
+        XCTAssertEqual(quoted, passage)
+        XCTAssertEqual(RenderProbe.count(renderID: row), 0)
+    }
+
+    func testATranscriptRowRerendersWhenOnlyTheAudioLoadKeyChanges() async throws {
+        let controls = TranscriptHostControls()
+        let (window, row) = try await hostSettledReply(controls: controls)
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        for key in [3, 4] {
+            RenderProbe.reset()
+            controls.attachmentLoadKey = key
+            window.rootViewController?.view.setNeedsLayout()
+            window.layoutIfNeeded()
+            XCTAssertGreaterThan(RenderProbe.count(renderID: row), 0)
+        }
+    }
+
+    private func hostSettledReply(controls: TranscriptHostControls) async throws -> (UIWindow, String) {
+        let viewModel = try makeViewModel(settledReplies: 1, streamClient: PacingSpySSEStreamingClient(), revealTick: {})
+        await viewModel.loadMessages()
+        let row = try XCTUnwrap(viewModel.displayedTranscriptMessages.last?.renderID)
+        return (host(BudgetTranscriptHost(viewModel: viewModel, controls: controls)), row)
     }
 
     private func revealTick(
@@ -119,6 +158,93 @@ final class ChatTranscriptRenderBudgetTests: XCTestCase {
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
         return window
+    }
+
+    func testFindAddsAnIncomingMatchInTheSameRowWithoutMovingTheReader() async throws {
+        let stream = PacingSpySSEStreamingClient()
+        let ticks = ManualRevealTicks()
+        let model = try makeViewModel(settledReplies: 2, streamClient: stream, revealTick: ticks.tick)
+        await model.loadMessages()
+        _ = await model.sendMessage("Keep going")
+        let find = ChatFind()
+        find.open()
+        find.query = "Answer"
+        find.search()
+        let window = host(BudgetTranscriptHost(viewModel: model)
+            .background { ChatFindDriver(find: find, model: model) }
+            .environment(\.chatFind, find)
+            .environment(\.sidebarFind, find))
+        defer { window.isHidden = true; window.rootViewController = nil }
+        await waitUntil("first result displayed") { find.revealedTarget != nil }
+        XCTAssertEqual(find.visible.count, 2)
+        find.step(1)
+        let reading = try XCTUnwrap(find.target)
+        await waitUntil("second result displayed") { find.revealedTarget == reading }
+        try await revealTick(1, text: "Another ", streamClient: stream, ticks: ticks, viewModel: model, window: window)
+        let reply = try XCTUnwrap(model.displayedTranscriptMessages.last?.renderID)
+        try await revealTick(2, text: "answer ", streamClient: stream, ticks: ticks, viewModel: model, window: window)
+        await waitUntil("the live reply is searchable") { find.newMatchID == reply }
+        XCTAssertEqual(find.visible.count, 3)
+        XCTAssertEqual(find.target, reading)
+        stream.emit(.cancelled)
+        await waitUntil("the reply has settled") { find.visible.first { $0.id == reply }?.isWriting == false }
+        XCTAssertEqual(find.target, reading)
+    }
+
+    func testFindKeepsItsSelectedMessageWhenEarlierHistoryLoads() async throws {
+        let model = try makeViewModel(settledReplies: 0, streamClient: PacingSpySSEStreamingClient(), revealTick: ManualRevealTicks().tick)
+        MockURLProtocol.requestHandler = { request in
+            let earlier = request.url?.query?.contains("msg_before") == true
+            return apiTestJSONResponse("""
+            {"session":{"session_id":"session-abc","messages":[
+                {"role":"assistant","content":"Answer \(earlier ? 1 : 2)","message_id":"\(earlier ? "old" : "new")"}
+            ],"_messages_truncated":\(!earlier),"_messages_offset":\(earlier ? 0 : 1)}}
+            """, for: request)
+        }
+        await model.loadMessages()
+        let find = ChatFind()
+        find.open()
+        find.query = "Answer"
+        find.search()
+        let window = host(BudgetTranscriptHost(viewModel: model)
+            .background { ChatFindDriver(find: find, model: model) }
+            .environment(\.chatFind, find)
+            .environment(\.sidebarFind, find))
+        defer { window.isHidden = true; window.rootViewController = nil }
+        await waitUntil("the current answer is selected") { find.revealedTarget != nil }
+        let reading = try XCTUnwrap(find.target)
+        _ = await model.loadOlderMessages()
+        await waitUntil("the earlier answer is searchable") { find.visible.count == 2 }
+        XCTAssertEqual(find.target, reading)
+        XCTAssertEqual(find.index, 1)
+    }
+
+    func testSteppingBetweenFindMatchesDoesNotRedrawUnrelatedMessages() async throws {
+        let ticks = ManualRevealTicks()
+        let model = try makeViewModel(settledReplies: 20, streamClient: PacingSpySSEStreamingClient(), revealTick: ticks.tick)
+        await model.loadMessages()
+        let find = ChatFind()
+        find.open()
+        find.query = "Answer"
+        find.search()
+        let window = host(BudgetTranscriptHost(viewModel: model)
+            .background { ChatFindDriver(find: find, model: model) }
+            .environment(\.chatFind, find)
+            .environment(\.sidebarFind, find))
+        defer { window.isHidden = true; window.rootViewController = nil }
+        await waitUntil("first match displayed") { find.revealedTarget != nil }
+        window.layoutIfNeeded()
+        let first = try XCTUnwrap(find.target?.renderID)
+        RenderProbe.reset()
+        find.step(1)
+        let second = try XCTUnwrap(find.target?.renderID)
+        XCTAssertNotEqual(first, second)
+        await waitUntil("second match displayed") { find.revealedTarget?.renderID == second }
+        window.rootViewController?.view.setNeedsLayout()
+        window.layoutIfNeeded()
+        let rendered = model.displayedTranscriptMessages.filter { RenderProbe.count(renderID: $0.renderID) > 0 }
+        let unrelated = Set(rendered.map(\.renderID)).subtracting([first, second])
+        XCTAssertEqual(unrelated.count, 0, "Stepping to the next result redrew unrelated messages. \(RenderProbe.snapshot)")
     }
 
     private func makeViewModel(
@@ -163,6 +289,8 @@ final class ChatTranscriptRenderBudgetTests: XCTestCase {
 @MainActor
 private final class TranscriptHostControls {
     var dynamicTypeSize = DynamicTypeSize.large
+    var attachmentLoadKey: Int?
+    var onAskHermex: (String) -> Void = { _ in }
     var proxy: ScrollViewProxy?
     var settledPlan: HermesPlan?
     var settledPlanAfterRenderID: String?
@@ -173,13 +301,14 @@ private struct BudgetTranscriptHost: View {
 
     let viewModel: ChatViewModel
     var controls = TranscriptHostControls()
+    @State private var reader = TranscriptReader()
 
     var body: some View {
         let _ = Self.passes += 1
         let transcript = viewModel.displayedTranscriptMessages
         ChatTranscriptView(
             isLoading: viewModel.isLoading,
-            errorMessage: viewModel.errorMessage,
+            loadFailure: viewModel.errorMessage.map { ChatTranscriptLoadFailure(message: $0) },
             messages: viewModel.messages,
             displayedTranscriptMessages: transcript,
             compressionReferenceCard: viewModel.compressionReferenceCard,
@@ -204,7 +333,6 @@ private struct BudgetTranscriptHost: View {
             showsScrollToBottomButton: false,
             shouldFollowLatestMessage: false,
             isDisclosureSettling: false,
-            latestTranscriptMessageRole: transcript.last?.message.role,
             isScrolledNearBottom: true,
             activeStreamID: viewModel.activeStreamID,
             streamingScrollTrigger: { viewModel.streamingScrollTrigger },
@@ -223,7 +351,9 @@ private struct BudgetTranscriptHost: View {
             isEditingMessage: viewModel.isEditingMessage,
             isForkingMessage: viewModel.isForkingMessage,
             loadAttachmentImage: { _ in nil },
-            attachmentAudio: nil,
+            attachmentAudio: AttachmentAudioSource(
+                load: { await viewModel.attachmentRawData(path: $0) }, isHost: true, loadKey: controls.attachmentLoadKey
+            ),
             loadTranscriptMediaImage: { _ in nil },
             loadTranscriptMediaData: { _ in nil },
             transcriptMediaCacheNamespace: "render-budget",
@@ -246,22 +376,27 @@ private struct BudgetTranscriptHost: View {
             expandedTurnKeys: [],
             onToggleTurnFold: { _ in },
             onDismissKeyboard: {},
-            onScrollToBottom: { controls.proxy = $0 },
-            onScrollToLatestTranscriptMessage: { _ in },
-            onScrollToLatestContent: { _, _ in },
+            onScrollToBottom: { _ in },
+            onScrollToLatestContent: { controls.proxy = $0 },
             onPreviewAttachment: { _, _ in },
             onPreviewTranscriptMedia: { _, _ in },
-            onAskHermex: { _ in },
+            onAskHermex: controls.onAskHermex,
             onToggleListening: { _ in },
             onRegenerate: { _ in },
             onEdit: { _ in },
             onFork: { _ in },
             onCopy: { _ in },
             settledPlan: controls.settledPlan,
-            settledPlanAfterRenderID: controls.settledPlanAfterRenderID
+            settledPlanAfterRenderID: controls.settledPlanAfterRenderID,
+            reader: reader
         )
         .environment(\.dynamicTypeSize, controls.dynamicTypeSize)
     }
+}
+
+@MainActor
+private func replies(in view: UIView) -> [ResponseSelectionInput] {
+    [view as? ResponseSelectionInput].compactMap { $0 } + view.subviews.flatMap(replies(in:))
 }
 
 private struct WidthCrossingHome: View {
@@ -368,6 +503,40 @@ final class ChatTranscriptReflowTests: XCTestCase {
         XCTAssertEqual(frame.maxX, window.bounds.width, accuracy: 0.5)
     }
 
+    func testRebuildingAnOpenToolResultKeepsItsOwnReadingPosition() async throws {
+        let reader = TranscriptReader()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        func show(_ id: String, height: CGFloat) async throws -> UIScrollView {
+            let measured = expectation(description: "Result is visible")
+            let result = TranscriptLogRowBodyWindow(disclosureKey: .tool(id)) {
+                Color.clear.frame(height: height)
+            }
+            .environment(\.transcriptDisclosures, reader.disclosures)
+            .transaction { $0.animation = nil }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.containerSize.height >= TranscriptLogRowMetrics.bodyWindowHeight
+            } action: { _, ready in
+                if ready { measured.fulfill() }
+            }
+            window.rootViewController = UIHostingController(rootView: result)
+            window.makeKeyAndVisible()
+            await fulfillment(of: [measured], timeout: 5)
+            await settle(window)
+            return try XCTUnwrap(transcriptScrollView(in: window), id)
+        }
+
+        let first = try await show("first", height: 2_000)
+        first.contentOffset.y = (first.contentSize.height - first.bounds.height) * 0.4
+        await settle(window)
+        let other = try await show("other", height: 2_000)
+        XCTAssertEqual(other.contentOffset.y, 0, accuracy: 1)
+        let restored = try await show("first", height: 1_200)
+        XCTAssertEqual(restored.contentOffset.y, (restored.contentSize.height - restored.bounds.height) * 0.4, accuracy: 1)
+    }
+
     func testCrossingTheWidthClassKeepsTheModelAndTheReadersPlace() async throws {
         let model = try makeViewModel(turns: 20)
         await model.loadMessages()
@@ -416,6 +585,28 @@ final class ChatTranscriptReflowTests: XCTestCase {
         XCTAssertEqual(distanceFromBottom(of: scrollView), 0, accuracy: 2, "The follower left the live edge")
     }
 
+    func testEmptyChatOpeningKeepsTheActiveCommandSearch() async throws {
+        let model = try makeViewModel(turns: 0)
+        let caret = NSRange(location: 0, length: 0)
+        let position = ComposerEditorPosition(
+            draft: "", selection: caret, focused: false, expanded: false,
+            search: ComposerToolSearch(tool: .commands, draft: "", selection: caret, text: "wor")
+        )
+        let (window, continuity) = try hostHermesHome(openChatOn: model, position: position)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        await settle(window) { continuity.didApplyInitialComposerFocusPolicy }
+        await layOut(window)
+
+        func focusedField(_ view: UIView) -> UITextField? {
+            if view.isFirstResponder { return view as? UITextField }
+            for child in view.subviews {
+                if let field = focusedField(child) { return field }
+            }
+            return nil
+        }
+        XCTAssertEqual(focusedField(window)?.text, "wor")
+    }
+
     func testOnlyTheLastViewOnScreenStopsTheChat() throws {
         let model = try makeViewModel(turns: 1)
         let continuity = ChatContinuity()
@@ -444,7 +635,9 @@ final class ChatTranscriptReflowTests: XCTestCase {
         XCTAssertEqual(reached, [onScreen])
     }
 
-    private func hostHermesHome(openChatOn model: ChatViewModel) throws -> (window: UIWindow, continuity: ChatContinuity) {
+    private func hostHermesHome(
+        openChatOn model: ChatViewModel, position: ComposerEditorPosition? = nil
+    ) throws -> (window: UIWindow, continuity: ChatContinuity) {
         let server = try XCTUnwrap(URL(string: "http://127.0.0.1:9"))
         let connection = BotConnection(id: UUID(), name: "Width test", address: server, username: "fixture", password: "fixture-only")
         let entry = HermesSessionListEntry(server: server, connection: connection, profile: "default")
@@ -454,7 +647,9 @@ final class ChatTranscriptReflowTests: XCTestCase {
         let navigation = HermesSessionListNavigation()
         navigation.covers.chat = HermesSessionChat(server: server, connection: connection, target: .session(profile: "default", key: "session-abc"))
         let continuity = navigation.covers.chatContinuity
-        continuity.viewAppeared(UUID(), model: model) { _, _ in }
+        let view = UUID()
+        continuity.viewAppeared(view, model: model) { _, _ in }
+        continuity.editorPosition(for: view).wrappedValue = position
         continuity.didLoadMessages = true
         let avatar = SessionsHeader.Avatar(initials: "QA", color: .blue, foreground: .white,
             servers: .init(servers: [], activeServerID: nil), openSettings: {},
@@ -484,10 +679,6 @@ final class ChatTranscriptReflowTests: XCTestCase {
             animated: false
         )
         await settle(window) { self.replyAtReadingLine(in: window)?.hasPrefix(prefix) == true }
-    }
-
-    private func replies(in view: UIView) -> [ResponseSelectionInput] {
-        [view as? ResponseSelectionInput].compactMap { $0 } + view.subviews.flatMap(replies(in:))
     }
 
     private func text(of reply: ResponseSelectionInput) -> String? {

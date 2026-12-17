@@ -466,6 +466,13 @@ Hermex's adapter is `HermesCanonicalProtocol.swift`, where `HermesGateway.send` 
   (`dashboard.sessions: gateway`, the default; `hermes_cli/web_server_session_relay.py`), so
   their sockets speak this protocol too. Their public `/api/status` says so with a
   `session_relay` object (`HermesConnection.relaysSessions`); an older or `legacy` host has none.
+- Sign-in reads that shape once, but a host restart that keeps its secret (an upgrade to 1.0.0,
+  a `dashboard.sessions` change, a Webapp swapped for a dashboard) can change it without a new
+  sign-in (#1908). After a lost or backgrounded socket, the next sign-in check re-reads public `/api/status`;
+  when `session_relay` or the public `install_id` appeared or went, the connection signs in
+  again, so the screens' reconnects pick each Profile's socket for the new shape. A read that
+  fails fails that sign-in check, so no socket opens with the old shape, and is retried next time; one finishing after another sign-in is ignored, and an
+  unchanged shape keeps the sign-in.
 - Each Profile's chats get a socket of their own on a Webapp or a relayed dashboard
   (`HermesConnection.gateway(profile:)`): session ids repeat across Profiles and a canonical
   session's events don't name theirs. The Webapp binds the socket with a Profile ticket
@@ -553,6 +560,15 @@ turn's start under the next generation, a clarify prompt's lifecycle, and the
 branch, a rewind, a compaction, a busy and a settled delete, a titled create), and the
 session settings (a `model` edit, Fast, reasoning, personality and approval mode, and the
 `config.set model` and scoped Fast refusals).
+
+`process-list.json` is a separate manual capture from both modes of
+`scripts/local-hermes`. In a disposable workspace, have the stub model call
+`terminal` in the background with a marker script that prints two short chunks
+and runs `sleep 600`. Save that runtime's `agent.terminal.output` payloads and
+`process.list` result. Verify the marker's command and id before calling
+`process.kill` on just that row. Capture the reply and one more list, then
+delete the disposable session. Replace ids, paths, PID and timestamps before
+saving the fixture. `HermesChatTurnTests` exercises both host shapes.
 
 ## Reconnect contract
 

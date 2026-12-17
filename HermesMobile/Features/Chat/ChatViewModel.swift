@@ -7,6 +7,7 @@ import SwiftData
 enum ListenPlaybackPhase: Equatable {
     case idle
     case loading
+    case live
     case playing
     case paused
 }
@@ -66,6 +67,7 @@ final class ListenRemoteControlController: ListenRemoteControlControlling {
     private var commandTargets: [(MPRemoteCommand, Any)] = []
 
     deinit {
+        guard !commandTargets.isEmpty else { return }
         commandTargets.forEach { command, target in
             command.removeTarget(target)
             command.isEnabled = false
@@ -127,6 +129,7 @@ final class ListenRemoteControlController: ListenRemoteControlControlling {
     }
 
     func clear() {
+        guard !commandTargets.isEmpty else { return }
         clearCommandTargets()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -247,7 +250,7 @@ enum ActiveStreamRecoveryState: Equatable {
 
 @MainActor
 @Observable
-final class ChatViewModel {
+final class ChatViewModel: ChatAudioPlaybackOwner {
     private static let messagePageLimit = 50
 
     private(set) var messages: [ChatMessage] = [] {
@@ -264,6 +267,7 @@ final class ChatViewModel {
     @ObservationIgnored private var patchesStreamingReplyInPlace = false
     private(set) var isLoading = false
     private(set) var isLoadingOlderMessages = false
+    var earlierHistoryOffset: Int { hermesTurn?.earlierHistoryOffset ?? 0 }
     private(set) var isStartingChat = false
     private(set) var isSendingVoiceNote = false
     private(set) var isForkingMessage = false
@@ -287,6 +291,12 @@ final class ChatViewModel {
         turn.successfulResponseCompletion
     }
     var activeRunStartedAt: Date? { turn.activeRunStartedAt }
+    struct CompletedReply: Equatable {
+        let streamID: String
+        let text: String
+    }
+    private(set) var completedReply: CompletedReply?
+    @ObservationIgnored private var runReplyMessageID: String?
     private(set) var latestRunOutcome: TranscriptTurnRunOutcome?
     var activeStreamRecoveryState: ActiveStreamRecoveryState { turn.recoveryState }
     var liveTokensPerSecond: Double? { turn.liveTokensPerSecond }
@@ -296,11 +306,13 @@ final class ChatViewModel {
     private(set) var sendErrorMessage: String? {
         didSet {
             sendErrorIsFromStreamRecovery = false
+            sendErrorAttachmentID = nil
             errorUnserved = nil
             if sendErrorMessage != oldValue, sendErrorRuntimeStale != nil { sendErrorRuntimeStale = nil }
         }
     }
     @ObservationIgnored private var sendErrorIsFromStreamRecovery = false
+    @ObservationIgnored private var sendErrorAttachmentID: UUID?
     private(set) var sendErrorRuntimeStale: AgentRuntimeStale?
     private(set) var messageActionErrorMessage: String?
     private(set) var cacheErrorMessage: String?
@@ -413,6 +425,7 @@ final class ChatViewModel {
     private(set) var liveActivitySegments: [LiveActivitySegment] = []
     private(set) var streamingAssistantMessageID: String? {
         didSet {
+            if hermesTurn != nil, let streamingAssistantMessageID { runReplyMessageID = streamingAssistantMessageID }
             guard oldValue != streamingAssistantMessageID else { return }
             recomputeDisplayedTranscriptMessages()
         }
@@ -424,6 +437,7 @@ final class ChatViewModel {
     }
     private(set) var hasOlderMessages = false
     private(set) var contextWindowSnapshot: ContextWindowSnapshot?
+    @ObservationIgnored private var seededContextEstimate: ContextWindowSnapshot?
     private(set) var promptCacheWarmUntil: Date?
     private(set) var responseCompletionHapticTrigger = 0
     private(set) var runEndTrigger = 0
@@ -442,6 +456,7 @@ final class ChatViewModel {
     private(set) var fileChipPaths: Set<String> = []
     private(set) var composerChipCatalog: ComposerChipCatalog = .empty
     @ObservationIgnored let filePathSearch = ComposerFilePathSearch()
+    @ObservationIgnored let modelSelector = ComposerModelSelector()
     @ObservationIgnored private var fileChipReferenceLoad: Task<Void, Never>?
     @ObservationIgnored private var fileChipReferenceLoadGeneration = 0
     @ObservationIgnored private var checkedFileChipCandidates: Set<String> = []
@@ -466,6 +481,7 @@ final class ChatViewModel {
     private(set) var isUpdatingComposerConfiguration = false
     private(set) var composerConfigurationErrorMessage: String?
     var pendingAttachments: [PendingAttachment] { attachmentCoordinator.pendingAttachments }
+    var attachmentTransfer: AttachmentTransfer? { hermesTurn?.attachmentTransfer }
     var isUploadingAttachment: Bool { attachmentCoordinator.isUploadingAttachment || isSendingAttachments }
     var isSendingAttachments: Bool { hermesTurn?.isUploadingAttachments == true }
     var attachmentUploadCount: Int { attachmentCoordinator.uploadInFlightCount }
@@ -478,8 +494,45 @@ final class ChatViewModel {
         return String(localized: "Queued, sends when this run finishes")
     }
     var queuedPromptMessages: [ChatMessage] {
-        (hermesTurn?.queuedPrompts ?? []).map { Self.hermesPromptRow($0, id: "hermes-queued-prompt-\($0.id)", timestamp: nil) }
+        (hermesTurn?.queuedPrompts ?? []).map { Self.hermesPromptRow($0, id: Self.queuedPromptRowID($0), timestamp: nil) }
     }
+
+    var queuedPromptActions: [String: [HermesQueuedPrompt.Action]] {
+        guard let hermesTurn else { return [:] }
+        return Dictionary(hermesTurn.queuedPrompts.map { (Self.queuedPromptRowID($0), hermesTurn.actions(for: $0)) }) { $1 }
+    }
+
+    func queuedPrompt(rowID: String) -> HermesQueuedPrompt? {
+        hermesTurn?.queuedPrompts.first { Self.queuedPromptRowID($0) == rowID }
+    }
+
+    func steerQueuedPrompt(_ prompt: HermesQueuedPrompt) async {
+        await writeQueuedPrompt { try await $0.steerQueued(prompt) }
+    }
+
+    func replaceQueuedPrompt(_ prompt: HermesQueuedPrompt, text: String) async {
+        await writeQueuedPrompt { try await $0.replaceQueued(prompt, text: text) }
+    }
+
+    func deleteQueuedPrompt(_ prompt: HermesQueuedPrompt) async {
+        await writeQueuedPrompt { try await $0.deleteQueued(prompt) }
+    }
+
+    private func writeQueuedPrompt(_ write: (HermesChatTurnCoordinator) async throws -> Void) async {
+        guard let hermesTurn else { return }
+        sendErrorMessage = nil
+        do { try await write(hermesTurn) } catch {
+            guard self.hermesTurn === hermesTurn, error as? BotFailure != .stale else { return }
+            switch error {
+            case BotFailure.rejected, is HermesFenceRefusal:
+                sendErrorMessage = String(localized: "This prompt has already started or changed.")
+            default:
+                sendErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private static func queuedPromptRowID(_ prompt: HermesQueuedPrompt) -> String { "hermes-queued-prompt-\(prompt.id)" }
 
     var lostTurn: ChatLostTurn? {
         guard let lost = hermesTurn?.lostTurn else { return nil }
@@ -588,6 +641,7 @@ final class ChatViewModel {
     private let streamCoordinator: ChatStreamCoordinator
     private let turn: any ChatTurnCoordinating
     private let hermesTurn: HermesChatTurnCoordinator?
+    @ObservationIgnored private(set) lazy var promptJump = hermesTurn.map { HermesPromptJump(engine: $0.engine, chat: self) }
     private let drafts: ChatDraftStore
     private let pendingActionCoordinator: ChatPendingActionCoordinator
     private let attachmentCoordinator: ChatAttachmentCoordinator
@@ -601,11 +655,16 @@ final class ChatViewModel {
     @ObservationIgnored private var steeringConfirmationDismissTask: Task<Void, Never>?
     private let streamingScrollCoalescingDelayNanoseconds: UInt64
     private let streamingRevealTick: @Sendable () async throws -> Void
-    private let listenAudioPlayerFactory: @MainActor (Data) throws -> any ListenAudioPlaying
+    private let listenAudioPlayerFactory: @MainActor (ListenAudioSource) throws -> any ListenAudioPlaying
     private let renderOnDeviceSpeech: @MainActor (String) async throws -> Data
     private let listenSpeedChangeSettleDelay: @Sendable () async throws -> Void
     @ObservationIgnored private(set) var listenNowPlayingRefreshTask: Task<Void, Never>?
-    private let synthesizeListenAudio: @MainActor (String) async throws -> Data?
+    private let synthesizeListenAudio: @MainActor (String) async throws -> ListenAudioSource?
+    private let replySpeech: HermesReplySpeech?
+    @ObservationIgnored private var readRepliesAloud = false
+    @ObservationIgnored private var spokenRunID: String?
+    @ObservationIgnored private var listenInterruption: NSObjectProtocol?
+    @ObservationIgnored private var listenRouteChange: NSObjectProtocol?
     private var listenAudioPlayer: (any ListenAudioPlaying)?
     private var activeListenPlayerID: ObjectIdentifier?
     @ObservationIgnored private(set) var listenPreparationTask: Task<Void, Never>?
@@ -674,8 +733,10 @@ final class ChatViewModel {
         },
         listenAudioSession: (any ListenAudioSessionControlling)? = nil,
         listenRemoteControlCenter: (any ListenRemoteControlControlling)? = nil,
-        listenAudioPlayerFactory: (@MainActor (Data) throws -> any ListenAudioPlaying)? = nil,
-        synthesizeListenAudio: (@MainActor (String) async throws -> Data?)? = nil,
+        listenAudioPlayerFactory: @escaping @MainActor (ListenAudioSource) throws -> any ListenAudioPlaying = {
+            try ListenAudioPlayer(source: $0)
+        },
+        speechPlayerFactory: @escaping @MainActor () -> any HermesSpeechPlaying = { HermesSpeechPlayer() },
         draftAttachmentStore: any ChatDraftAttachmentStoring = ChatDraftAttachmentStore.shared,
         draftStore: ChatDraftStore? = nil,
         userDefaults: UserDefaults = .standard,
@@ -700,16 +761,18 @@ final class ChatViewModel {
             showsLiveActivityResponseExcerpts: showsLiveActivityResponseExcerpts
         )
         self.streamCoordinator = streamCoordinator
-        let backendSpeech: @MainActor (String) async throws -> Data?
         switch backend {
         case .webui:
             hermesTurn = nil
             turn = streamCoordinator
-            backendSpeech = { try await resolvedClient.listenSpeech(for: $0) }
+            replySpeech = nil
+            synthesizeListenAudio = { try await resolvedClient.listenSpeech(for: $0).map(ListenAudioSource.data) }
         case .hermes(let coordinator):
             hermesTurn = coordinator
             turn = coordinator
-            backendSpeech = { try await coordinator.speech(for: $0) }
+            replySpeech = HermesReplySpeech(makeStream: coordinator.speechStream, render: renderOnDeviceSpeech,
+                                            makePlayer: speechPlayerFactory)
+            synthesizeListenAudio = { .file(try await coordinator.speechStream().clip(for: $0)) }
             currentProfile = coordinator.settings.profile
             selectedProfileName = coordinator.settings.profile
             coordinator.setShowsLiveActivityResponseExcerpts(showsLiveActivityResponseExcerpts)
@@ -742,13 +805,41 @@ final class ChatViewModel {
         self.userDefaults = userDefaults
         self.listenPlaybackSpeed = ListenPlaybackSpeed.stored(in: userDefaults)
         self.listenAudioPlayerFactory = listenAudioPlayerFactory
-            ?? { try ListenAudioPlayer(data: $0) }
-        self.synthesizeListenAudio = synthesizeListenAudio ?? backendSpeech
         displayTitle = Self.displayTitle(from: session.title)
         turn.attach(delegate: self)
         self.pendingActionCoordinator.delegate = self
         self.attachmentCoordinator.delegate = self
         hermesTurn?.slashCommands.onSkills = { [weak self] in self?.applySkillSlashSuggestions($0) }
+        replySpeech?.onMessage = { [weak self] messageID in
+            guard let self else { return }
+            self.listeningMessageID = messageID
+            self.listenPlaybackPhase = messageID == nil ? .idle : .live
+            if messageID == nil, self.activeStreamID == nil { ChatAudioPlaybackCenter.shared.release(self) }
+        }
+        replySpeech?.onInterruption = { [weak self] in self?.stopListening() }
+        if replySpeech != nil {
+            listenInterruption = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+            ) { [weak self] notification in
+                guard notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
+                else { return }
+                MainActor.assumeIsolated { self?.stopListening() }
+            }
+            listenRouteChange = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+            ) { [weak self] notification in
+                guard let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                      let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+                MainActor.assumeIsolated {
+                    if reason == .oldDeviceUnavailable {
+                        self?.stopListening()
+                    } else if reason == .categoryChange, self?.listenPlaybackPhase == .live,
+                              AVAudioSession.sharedInstance().category != .soloAmbient {
+                        self?.stopListening()
+                    }
+                }
+            }
+        }
     }
 
     deinit {
@@ -757,6 +848,8 @@ final class ChatViewModel {
         pendingStreamingScrollTriggerTask?.cancel()
         pendingStreamingContentFlushTask?.cancel()
         listenPreparationTask?.cancel()
+        if let listenInterruption { NotificationCenter.default.removeObserver(listenInterruption) }
+        if let listenRouteChange { NotificationCenter.default.removeObserver(listenRouteChange) }
         listenPlaybackTicker?.invalidate()
         initialSessionPrefetch?.task.cancel()
     }
@@ -821,6 +914,15 @@ final class ChatViewModel {
 
     var hermesScreenUse: BotScreenUse? { hermesTurn?.screenUse }
 
+    func loadContextBreakdown() async -> HermesContextBreakdown? {
+        guard let breakdown = await hermesTurn?.readContextBreakdown() else { return nil }
+        if contextWindowSnapshot == nil || contextWindowSnapshot == seededContextEstimate, let snapshot = breakdown.snapshot {
+            seededContextEstimate = snapshot
+            hermesApplyUsage(snapshot)
+        }
+        return breakdown
+    }
+
     var composerReasoningEffort: String? {
         hermesSettings.map { $0.controls.effort } ?? selectedReasoningEffort
     }
@@ -861,7 +963,7 @@ final class ChatViewModel {
             return String(localized: "Model")
         }
 
-        let catalogName = composerModelGroups
+        let catalogName = composerModelGroups.lazy
             .flatMap(\.allModels)
             .firstMatchingSelection(modelID: selectedModelID, providerID: selectedModelProviderID)?
             .displayName
@@ -1021,16 +1123,14 @@ final class ChatViewModel {
             await hermesSettings.controls.reload()
             return
         }
-        if let response = try? await client.models() {
-            let groups = response.catalogGroups
-            if !groups.isEmpty {
-                modelCatalogGroups = groups
-            }
+        let response = try? await client.models()
+        guard !Task.isCancelled else { return }
+        if let groups = response?.catalogGroups, !groups.isEmpty {
+            modelCatalogGroups = groups
         }
 
-        if let live = try? await client.modelsLive() {
-            modelCatalogGroups = modelCatalogGroups.mergingLiveModels(from: live)
-        }
+        guard let live = try? await client.modelsLive(), !Task.isCancelled else { return }
+        modelCatalogGroups = modelCatalogGroups.mergingLiveModels(from: live)
     }
 
     private var composerConfigurationState: ChatComposerConfigState {
@@ -1116,13 +1216,23 @@ final class ChatViewModel {
                 modelProvider: option.providerID
             )
 
+            guard self.sessionID == sessionID, !Task.isCancelled else { return false }
+            let previous = Self.nonEmpty(currentModel).map { id in
+                modelCatalogGroups.flatMap(\.allModels).firstMatchingSelection(
+                    modelID: id, providerID: currentModelProvider
+                ) ?? ModelCatalogOption(id: id, displayName: id, providerID: currentModelProvider)
+            }
             currentModel = response.session?.model ?? option.id
             currentModelProvider = response.session?.modelProvider ?? option.providerID
             currentWorkspace = response.session?.workspace ?? currentWorkspace
+            if recordsInteraction, option.matchesSelection(modelID: currentModel, providerID: currentModelProvider) {
+                ModelRecentsStore(server: server, defaults: userDefaults).recordRecent(option, replacing: previous)
+            }
             pendingExplicitModelPick = true
             await refreshReasoningEffortGating()
             return true
         } catch {
+            guard self.sessionID == sessionID, !Task.isCancelled else { return false }
             lastError = error
             composerConfigurationErrorMessage = error.localizedDescription
             return false
@@ -1593,15 +1703,24 @@ final class ChatViewModel {
         attachmentCoordinator.cancelPastedTextStaging()
     }
 
-    var stagedFilesAreSending: Bool { isSubmittingHermesPrompt || isHermesSubmissionUncertain }
+    private(set) var sendingAttachmentIDs: Set<UUID> = []
+    var stagedFilesAreSending: Bool { !sendingAttachmentIDs.isEmpty || isHermesSubmissionUncertain }
+
+    func isStagedPasteLocked(_ id: UUID) -> Bool {
+        if !sendingAttachmentIDs.isEmpty { return sendingAttachmentIDs.contains(id) }
+        return isSubmittingHermesPrompt || isHermesSubmissionUncertain
+    }
 
     func stagedPasteText(_ attachment: PendingAttachment) async -> StagedPasteText? {
         await attachmentCoordinator.stagedPasteText(attachment)
     }
 
     func saveStagedPaste(_ attachment: PendingAttachment, text: String) async -> String? {
-        guard !stagedFilesAreSending else { return StagedPasteText.sendingNotice }
-        return await attachmentCoordinator.replaceStagedPaste(attachment, with: text)
+        guard !isStagedPasteLocked(attachment.id) else { return StagedPasteText.sendingNotice }
+        let transfer = attachmentTransfer
+        let error = await attachmentCoordinator.replaceStagedPaste(attachment, with: text)
+        if error == nil, transfer === attachmentTransfer { discardAttachmentMarks(for: attachment.id) }
+        return error
     }
 
     @discardableResult
@@ -1611,6 +1730,7 @@ final class ChatViewModel {
 
     func clearPendingAttachments() {
         attachmentCoordinator.clearPendingAttachments()
+        discardAttachmentMarks()
     }
 
     func protectDraftAttachments(for key: ChatDraftKey, restoring records: [ChatDraftAttachment] = []) {
@@ -1622,8 +1742,18 @@ final class ChatViewModel {
         await attachmentCoordinator.deleteDraftCopy(named: file, attachmentID: attachmentID)
     }
 
-    func removePendingAttachment(id: UUID) {
+    @discardableResult
+    func removePendingAttachment(id: UUID) -> PendingAttachment? {
+        guard !sendingAttachmentIDs.contains(id),
+              let attachment = pendingAttachments.first(where: { $0.id == id }) else { return nil }
         attachmentCoordinator.removePendingAttachment(id: id)
+        discardAttachmentMarks(for: id)
+        return attachment
+    }
+
+    private func discardAttachmentMarks(for id: UUID? = nil) {
+        hermesTurn?.discardAttachmentMarks(for: id)
+        if let sendErrorAttachmentID, id == nil || id == sendErrorAttachmentID { sendErrorMessage = nil }
     }
 
     func appendPendingAttachments(_ attachments: [PendingAttachment]) {
@@ -1648,6 +1778,11 @@ final class ChatViewModel {
         return try await hermesTurn.attachmentData(path: path)
     }
 
+    func hermesMediaFile(path: String) throws -> HermesMediaFile {
+        guard let hermesTurn else { throw BotFailure.stale }
+        return try hermesTurn.mediaFile(path: path)
+    }
+
     var hermesAttachmentCacheNamespace: String? { hermesTurn?.attachmentCacheNamespace }
 
     var hermesWorkspace: HermesWorkspaceContext? { hermesTurn?.workspace }
@@ -1659,10 +1794,32 @@ final class ChatViewModel {
 
     var hermesTurnBase: GitTurnBase? { hermesTurn?.latestTurnBase }
 
-    var hermesWorkspaceFiles: HermesWorkspaceFileClient? { hermesTurn?.workspaceFiles }
+    var hermesWorkspaceFiles: HermesWorkspaceFileClient? { hermesTurn?.workspaceFiles() }
+    var hermesReferenceFiles: HermesWorkspaceFileClient? { hermesTurn?.workspaceFiles(forLocalReference: true) }
+
+    enum TranscriptFileLink: Equatable {
+        case workspace(FileReference)
+        case report(TranscriptMediaReference)
+    }
+
+    func transcriptFileLink(_ url: URL, listedFolder: String?) -> TranscriptFileLink? {
+        let workspace = hermesReferenceFiles?.context
+        let root = hermesTurn == nil ? listedFolder : workspace?.cwd
+        if let file = FileReference.parse(url.absoluteString, workspaceRoot: root) {
+            if let workspace, !workspace.isLocal, FilePreviewViewModel.isHTMLPath(file.path),
+               let path = try? HermesWorkspaceFileClient.hostPath(file.path, in: workspace.cwd) {
+                return .report(TranscriptMediaReference(rawReference: path))
+            }
+            return .workspace(file)
+        }
+        guard hermesTurn != nil,
+              let path = FileReference.absoluteMediaPath(url.absoluteString, workspaceRoot: root) else { return nil }
+        let report = TranscriptMediaReference(rawReference: path)
+        return report.isHTMLReportCandidate ? .report(report) : nil
+    }
 
     var workspaceFileSearch: FileWorkspaceSearch? {
-        guard let hermesTurn, let workspace = hermesTurn.workspace, workspace.isLocal else { return nil }
+        guard let hermesTurn, let workspace = hermesTurn.workspace, workspace.supportsFileBrowser else { return nil }
         return { [weak hermesTurn] query in
             guard let hermesTurn, hermesTurn.workspace == workspace else { throw BotFailure.stale }
             let rows = try await hermesTurn.searchWorkspaceFiles(query, in: workspace)
@@ -2788,6 +2945,8 @@ final class ChatViewModel {
     var isHermesSession: Bool { hermesTurn != nil }
 
     @ObservationIgnored private var isSubmittingHermesPrompt = false
+    @ObservationIgnored private var latestHermesPromptID: String?
+    @ObservationIgnored private var submissionMarkOwner: String?
     private(set) var isHermesSubmissionUncertain = false
     @ObservationIgnored private(set) var submissionMarkRelease: Task<Void, Never>?
     private(set) var waitingSend: HermesWaitingSend?
@@ -2813,6 +2972,14 @@ final class ChatViewModel {
     var hermesHostNotices: HermesHostNotices? { hermesTurn?.hostNotices }
 
     var hermesNeedsSignIn: Bool { hermesTurn?.needsSignIn == true }
+    var isHermesReconnecting: Bool {
+        guard let engine = hermesTurn?.engine else { return false }
+        return engine.isReconnecting && engine.connectionState != .connected
+    }
+
+    var composerIsOffline: Bool {
+        showsOfflineCache || (!isViewingCachedData && isHermesReconnecting && activeStreamID == nil)
+    }
 
     var hermesSideTasks: HermesChatSideTasks? { hermesTurn?.sideTasks }
 
@@ -2914,11 +3081,18 @@ final class ChatViewModel {
         }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = mode.startsTurn && shown == nil && delivering == nil ? attachmentCoordinator.pendingAttachments : []
-        guard !text.isEmpty || !files.isEmpty, !isHermesSubmissionUncertain else { return .kept }
+        guard !text.isEmpty || !files.isEmpty, !stagedFilesAreSending else { return .kept }
         sendErrorMessage = nil
         lastError = nil
+        promptJump?.backToLatest()
         if !files.isEmpty { attachmentCoordinator.setUploadAttachmentError(nil) }
         let promptID = "local-\(UUID().uuidString)"
+        latestHermesPromptID = promptID
+        if mode.startsTurn {
+            isStartingChat = mode == .send
+            sendingAttachmentIDs = Set(files.map(\.id))
+        }
+        let superseded = { [weak self] in !files.isEmpty && self?.latestHermesPromptID != promptID }
         let prompt = ChatMessage(
             role: "user", content: shown ?? text, timestamp: Date().timeIntervalSince1970, messageId: promptID,
             attachments: files.isEmpty ? nil : files.map {
@@ -2927,32 +3101,44 @@ final class ChatViewModel {
         )
         attachmentCoordinator.keepLocalPreviews(of: files, forMessageID: promptID)
         if mode == .send {
-            isStartingChat = true
             archiveLiveActivityForNewTurn()
             messages.append(prompt)
         }
-        defer { if mode == .send { isStartingChat = false } }
+        defer {
+            if !superseded() {
+                if mode == .send { isStartingChat = false }
+                if !files.isEmpty { sendingAttachmentIDs.removeAll() }
+            }
+        }
 
-        var marked = false
+        func clearSubmissionMark() {
+            guard submissionMarkOwner == promptID else { return }
+            submissionMarkOwner = nil
+            drafts.setBotSubmissionUncertain(false, for: hermes.currentDraftKey)
+        }
+
         let outcome: BotPromptOutcome
         do {
             isSubmittingHermesPrompt = true
-            defer { isSubmittingHermesPrompt = false }
+            defer { if !superseded() { isSubmittingHermesPrompt = false } }
             outcome = try await hermes.submit(text, mode: mode, attachments: attachmentCoordinator.outgoingAttachments(files)) {
                 [drafts] in
                 let key = hermes.currentDraftKey
                 _ = await drafts.draft(for: key)
+                guard !superseded() else { throw BotFailure.stale }
                 drafts.setBotSubmissionUncertain(true, for: key)
-                marked = true
+                submissionMarkOwner = promptID
                 try await drafts.flush()
             } stillCurrent: { [weak self] in
+                guard !superseded() else { throw BotFailure.stale }
                 guard let delivering else { return }
                 guard self?.waitingSendGoes(delivering) == true else { throw BotFailure.stale }
             }
         } catch {
             rollbackOptimisticMessage(id: promptID)
             if let notSent = error as? HermesChatTurnCoordinator.NotSent {
-                if marked { drafts.setBotSubmissionUncertain(false, for: hermes.currentDraftKey) }
+                clearSubmissionMark()
+                guard !superseded() else { return .kept }
                 if let delivering, HermesWaitingSend.waitsForConnection(notSent) || !waitingSendGoes(delivering) {
                     return .waiting
                 }
@@ -2961,17 +3147,23 @@ final class ChatViewModel {
                     return await holdForConnection(draft, on: hermes, owner: waitingOwner)
                 }
                 if notSent.duringUpload {
-                    sendErrorMessage = Self.uploadFailureMessage(notSent.underlying)
+                    let failed = attachmentTransfer?.failed
+                    sendErrorMessage = Self.uploadFailureMessage(notSent.underlying, filename: failed?.name)
+                    if let failed, pendingAttachments.contains(where: { $0.id == failed.id }) {
+                        sendErrorAttachmentID = failed.id
+                    } else {
+                        hermes.discardAttachmentMarks()
+                    }
                 } else if notSent.followedReplacedChat {
                     sendErrorMessage = Self.notSentToReplacedChat
                 } else {
                     sendErrorMessage = String(localized: "Reconnect to the server to send a message.")
                 }
             } else if error is HermesFenceRefusal {
-                drafts.setBotSubmissionUncertain(false, for: hermes.currentDraftKey)
+                clearSubmissionMark()
                 sendErrorMessage = String(localized: "The reply moved on before your message reached it. Send it again.")
             } else if mode.definitelyRejected(error) {
-                drafts.setBotSubmissionUncertain(false, for: hermes.currentDraftKey)
+                clearSubmissionMark()
                 sendErrorMessage = String(localized: "Hermes did not accept this message. Your draft is still here.")
             } else {
                 sendErrorMessage = String(localized: "Hermes did not confirm this message. Your draft is still here.")
@@ -2979,7 +3171,7 @@ final class ChatViewModel {
             }
             return .kept
         }
-        if outcome != .unknown { drafts.setBotSubmissionUncertain(false, for: hermes.currentDraftKey) }
+        if outcome != .unknown { clearSubmissionMark() }
 
         switch outcome {
         case .started:
@@ -3035,7 +3227,7 @@ final class ChatViewModel {
 
     var offersWaitingSend: Bool {
         guard let hermesTurn else { return false }
-        return showsOfflineCache && waitingSend == nil && activeStreamID == nil && !isHermesSubmissionUncertain
+        return composerIsOffline && waitingSend == nil && activeStreamID == nil && !isHermesSubmissionUncertain
             && !hermesTurn.needsSignIn && attachmentCoordinator.pendingAttachments.isEmpty
     }
 
@@ -3152,12 +3344,16 @@ final class ChatViewModel {
         }
     }
 
-    private static func uploadFailureMessage(_ error: Error) -> String {
+    private static func uploadFailureMessage(_ error: Error, filename: String?) -> String {
         if error is CancellationError || error as? BotFailure == .stale {
             return String(localized: "Upload cancelled. Your message and attachments are still here.")
         }
-        if let error = error as? BotAttachmentFailure { return error.localizedDescription }
-        return String(localized: "Couldn't upload the attachments. Your message and attachments are still here.")
+        guard let filename else {
+            return String(localized: "Couldn't upload the attachments. Your message and attachments are still here.")
+        }
+        let message = String(localized: "Couldn’t upload \(filename).")
+        if let error = error as? BotAttachmentFailure { return message + " " + error.localizedDescription }
+        return message
     }
 
     func cancelAttachmentUpload() {
@@ -3399,6 +3595,7 @@ final class ChatViewModel {
         guard !args.isEmpty else { return false }
 
         if let hermesTurn {
+            promptJump?.backToLatest()
             return await submitHermesGoal(args, to: hermesTurn)
         }
 
@@ -3763,8 +3960,11 @@ final class ChatViewModel {
         steerFailureMessage = nil
     }
 
-    func clearComposerErrors() {
-        if sendErrorMessage != nil, errorUnserved == nil, sendErrorRuntimeStale == nil { sendErrorMessage = nil }
+    func clearComposerErrors(keepingAttachmentFailure: Bool = false) {
+        if sendErrorMessage != nil, errorUnserved == nil, sendErrorRuntimeStale == nil,
+           !keepingAttachmentFailure || sendErrorAttachmentID == nil {
+            sendErrorMessage = nil
+        }
         if composerConfigurationErrorMessage != nil { composerConfigurationErrorMessage = nil }
         hermesSettings?.controls.clearError()
     }
@@ -3971,6 +4171,7 @@ final class ChatViewModel {
 
     func runHermesSlashCommand(_ draft: String, modelContext: ModelContext? = nil) async -> SlashCommandExecutionResult? {
         guard let hermesTurn, let invocation = BotSlashCatalog.invocation(in: draft) else { return nil }
+        promptJump?.backToLatest()
         return await runHermesSlashCommand(invocation, line: draft.trimmingCharacters(in: .whitespacesAndNewlines),
                                            on: hermesTurn, followsAlias: false, modelContext: modelContext)
     }
@@ -4618,7 +4819,7 @@ final class ChatViewModel {
     }
 
     private var fileReferenceSource: FileReferenceSource? {
-        if let hermesTurn { return hermesTurn.workspace?.isLocal == true ? .hermes(hermesTurn) : nil }
+        if let hermesTurn { return hermesTurn.supportsFilePathCompletion ? .hermes(hermesTurn) : nil }
         guard let sessionID, !sessionID.isEmpty else { return nil }
         return .webui(sessionID: sessionID)
     }
@@ -5950,21 +6151,22 @@ final class ChatViewModel {
     func toggleListening(to context: MessageActionContext) {
         guard context.role == .assistant else { return }
 
-        guard let listenText = context.listenText else {
-            messageActionErrorMessage = String(localized: "There is no assistant text to listen to.")
-            return
-        }
-
         if listeningMessageID == context.messageID {
             stopListening()
             return
         }
 
+        guard let listenText = context.listenText else {
+            messageActionErrorMessage = String(localized: "There is no assistant text to listen to.")
+            return
+        }
+
         stopListening()
+        guard ChatAudioPlaybackCenter.shared.claim(self) else { return }
         listeningMessageID = context.messageID
         beginListenPlaybackPreparation(for: context)
 
-        let usesServerSpeech = ServerTTSPolicy.shouldUseServerTTS(for: listenText, onHermes: hermesTurn != nil)
+        let usesServerSpeech = hermesTurn != nil || ServerTTSPolicy.shouldUseServerTTS(for: listenText)
         let requestID = UUID()
         activeListenRequestID = requestID
         listenPreparationTask = Task { [weak self, synthesizeListenAudio, renderOnDeviceSpeech] in
@@ -5975,18 +6177,30 @@ final class ChatViewModel {
             guard !Task.isCancelled else { return }
             let audio = try? await renderOnDeviceSpeech(listenText)
             guard let self, !Task.isCancelled, self.activeListenRequestID == requestID else { return }
-            if let audio, self.startListenAudioPlayback(audio) { return }
+            if let audio, self.startListenAudioPlayback(.data(audio)) { return }
             self.finishListening()
         }
     }
 
-    func stopListening() {
-        listenPreparationTask?.cancel()
-        listenPreparationTask = nil
-        activeListenRequestID = nil
+    func interruptPlayback() {
+        stopListening()
+    }
 
+    func stopListening() {
+        if listenPlaybackPhase == .live {
+            replySpeech?.stop()
+            listeningMessageID = nil
+            listenPlaybackPhase = .idle
+        }
+        guard listenPlaybackPhase != .idle else { return ChatAudioPlaybackCenter.shared.release(self) }
+        listenPreparationTask?.cancel()
         listenAudioPlayer?.stop()
         finishListening()
+    }
+
+    func setReadRepliesAloud(_ enabled: Bool) {
+        readRepliesAloud = enabled
+        if !enabled, listenPlaybackPhase == .idle || listenPlaybackPhase == .live { stopListening() }
     }
 
     func toggleListenPlaybackPlayPause() {
@@ -5995,13 +6209,13 @@ final class ChatViewModel {
             pauseListenPlayback()
         case .paused:
             resumeListenPlayback()
-        case .idle, .loading:
+        case .idle, .loading, .live:
             break
         }
     }
 
     func setListenPlaybackSpeed(_ speed: ListenPlaybackSpeed) {
-        guard listenPlaybackSpeed != speed else { return }
+        guard listenPlaybackPhase != .live, listenPlaybackSpeed != speed else { return }
         listenPlaybackSpeed = speed
         userDefaults.set(speed.rawValue, forKey: ListenPlaybackSpeed.storageKey)
         listenAudioPlayer?.rate = Float(speed.rawValue)
@@ -6015,10 +6229,12 @@ final class ChatViewModel {
     }
 
     func scrubListenPlayback(to time: TimeInterval) {
+        guard listenPlaybackPhase != .live else { return }
         listenPlaybackScrubTime = boundedListenPlaybackTime(time)
     }
 
     func setListenPlaybackScrubbing(_ scrubbing: Bool) {
+        guard listenPlaybackPhase != .live else { return }
         if scrubbing {
             listenPlaybackScrubTime = listenPlaybackElapsedTime
         } else if let target = listenPlaybackScrubTime {
@@ -6042,6 +6258,8 @@ final class ChatViewModel {
     }
 
     func suspendStreamForNavigation() {
+        readRepliesAloud = false
+        stopListening()
         suspendActiveStreamConnection()
     }
 
@@ -6052,6 +6270,7 @@ final class ChatViewModel {
     }
 
     private func suspendActiveStreamConnection() {
+        promptJump?.backToLatest()
         turn.suspendActiveStreamConnection()
     }
 
@@ -6340,6 +6559,7 @@ final class ChatViewModel {
             )
             guard !textToAppend.isEmpty else { return false }
 
+            markActivityBeforeReply(textToAppend)
             let shouldAppendReplaySuffixDirectly = isActiveStreamReplayConnection && textToAppend != text
             let shouldUseSeparator = currentContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 && !shouldAppendReplaySuffixDirectly
@@ -6624,7 +6844,8 @@ final class ChatViewModel {
                     args: payload.args,
                     duration: payload.duration,
                     isError: payload.isError,
-                    isCompleted: true
+                    isCompleted: true,
+                    imagePath: payload.imagePath
                 )
             )
             scheduleStreamingScrollTrigger()
@@ -6775,6 +6996,7 @@ final class ChatViewModel {
         }
         guard !remainder.isEmpty else { return false }
 
+        markActivityBeforeReply(remainder)
         pendingAssistantText += remainder
         scheduleStreamingContentFlush()
         if !isActiveStreamReplayConnection,
@@ -6782,6 +7004,15 @@ final class ChatViewModel {
             streamingHapticPulseTrigger += 1
         }
         return true
+    }
+
+    private func markActivityBeforeReply(_ text: String) {
+        guard !pendingReasoningChunks.isEmpty || liveActivitySegments.last?.precedesReply == false,
+              text.contains(where: { !$0.isWhitespace }) else { return }
+        flushReasoningChunks()
+        if let index = liveActivitySegments.indices.last {
+            liveActivitySegments[index].precedesReply = true
+        }
     }
 
     @discardableResult
@@ -7083,35 +7314,32 @@ final class ChatViewModel {
     }
 
     private func finishListening() {
+        ChatAudioPlaybackCenter.shared.release(self)
+        listenPreparationTask = nil
         activeListenPlayerID = nil
         activeListenRequestID = nil
-        listenAudioPlayer = nil
         listeningMessageID = nil
-        clearListenPlaybackState()
-        listenAudioSession.deactivate()
+        listenPlaybackPhase = .idle
+        listenPlaybackElapsedTime = 0
+        listenPlaybackDuration = 0
+        listenPlaybackScrubTime = nil
+        listenNowPlayingRefreshTask?.cancel()
+        listenNowPlayingRefreshTask = nil
+        stopListenPlaybackTicker()
+        if listenAudioPlayer != nil {
+            listenAudioPlayer = nil
+            listenRemoteControlCenter.clear()
+            listenAudioSession.deactivate()
+        }
     }
 
     private func beginListenPlaybackPreparation(for context: MessageActionContext) {
         listenPlaybackTitle = String(localized: "Hermex response \(context.visibleIndex + 1)")
         listenPlaybackPhase = .loading
-        listenPlaybackElapsedTime = 0
-        listenPlaybackDuration = 0
-        listenPlaybackScrubTime = nil
-        stopListenPlaybackTicker()
-        listenRemoteControlCenter.clear()
     }
 
-    private func clearListenPlaybackState() {
-        listenPlaybackPhase = .idle
-        listenPlaybackElapsedTime = 0
-        listenPlaybackDuration = 0
-        listenPlaybackScrubTime = nil
-        stopListenPlaybackTicker()
-        listenRemoteControlCenter.clear()
-    }
-
-    private func startListenAudioPlayback(_ audioData: Data) -> Bool {
-        guard let player = try? listenAudioPlayerFactory(audioData) else {
+    private func startListenAudioPlayback(_ source: ListenAudioSource) -> Bool {
+        guard let player = try? listenAudioPlayerFactory(source) else {
             return false
         }
 
@@ -7476,10 +7704,21 @@ extension ChatViewModel: ChatStreamCoordinatorDelegate {
     func streamCoordinatorDidCompleteCurrentResponse(needsTranscriptRefresh: Bool) {
         responseCompletionNeedsTranscriptRefresh = needsTranscriptRefresh
         responseCompletionHapticTrigger += 1
+        completedReply = turn.successfulResponseCompletion.flatMap { completion in
+            guard hermesTurn?.completionArrivedLive == true, completion.streamID != spokenRunID else { return nil }
+            return runReplyMessageID
+                .flatMap { id in messages.last { $0.messageId == id }?.content }
+                .flatMap(SpeechTextNormalizer.normalizedAssistantText)
+                .map { CompletedReply(streamID: completion.streamID, text: $0) }
+        }
+        runReplyMessageID = nil
         recordRunEnd(.completed)
     }
 
     func streamCoordinatorDidFinishStream() {
+        replySpeech?.endTurn()
+        spokenRunID = nil
+        if listenPlaybackPhase == .idle { ChatAudioPlaybackCenter.shared.release(self) }
         flushPendingStreamingContent()
         dismissSteeringConfirmation()
         clearSteerFailure()
@@ -7647,8 +7886,17 @@ extension ChatViewModel: ChatStreamCoordinatorDelegate {
 }
 
 extension ChatViewModel: HermesChatTurnDelegate {
+    func hermesAttachmentUploadDidCancel() {
+        guard !sendingAttachmentIDs.isEmpty else { return }
+        sendingAttachmentIDs.removeAll()
+        isStartingChat = false
+        isSubmittingHermesPrompt = false
+    }
+
     func hermesTurnDidStart(prompt: HermesQueuedPrompt?) {
+        if readRepliesAloud { _ = ChatAudioPlaybackCenter.shared.claim(self, automatic: true) }
         flushPendingStreamingContent()
+        runReplyMessageID = nil
         archiveLiveActivityForNewTurn()
         streamingAssistantMessageID = nil
         responseCompletionNeedsTranscriptRefresh = false
@@ -7672,6 +7920,22 @@ extension ChatViewModel: HermesChatTurnDelegate {
         ))
     }
 
+    func hermesReadReply(_ delta: String) {
+        guard readRepliesAloud, ChatAudioPlaybackCenter.shared.active === self,
+              let replySpeech, let activeStreamID, let streamingAssistantMessageID,
+              listenPlaybackPhase == .idle || listenPlaybackPhase == .live else { return }
+        spokenRunID = activeStreamID
+        replySpeech.feed(delta, messageID: streamingAssistantMessageID)
+    }
+
+    func hermesFinishSpeech() {
+        replySpeech?.finish()
+    }
+
+    func hermesMoveSpeech(from liveID: String, to savedID: String) {
+        replySpeech?.replaceMessageID(liveID, with: savedID)
+    }
+
     func hermesTurnDidComplete(reply: String) {
         flushPendingStreamingContent()
         let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -7691,6 +7955,9 @@ extension ChatViewModel: HermesChatTurnDelegate {
         resetPendingStreamingContentBuffers()
         let next = Self.hermesKeepingOwnRows(of: messages, in: transcript.messages + transcript.live)
             + (transcript.streamingReply.map { [$0] } ?? [])
+        if let streamingAssistantMessageID, let resumed = transcript.streamingReply?.messageId {
+            replySpeech?.replaceMessageID(streamingAssistantMessageID, with: resumed)
+        }
         messagesOffset = Self.hermesMessagesOffset(keeping: messages, at: messagesOffset, in: next)
         messages = next
         transcriptRevision &+= 1
@@ -7755,6 +8022,7 @@ extension ChatViewModel: HermesChatTurnDelegate {
     }
 
     func hermesBotChatWasReplaced() {
+        stopListening()
         messages = []
         promptCacheWarmUntil = nil
         hasOlderMessages = false
@@ -7774,6 +8042,7 @@ extension ChatViewModel: HermesChatTurnDelegate {
 
     func hermesDidIdentify(root: String) {
         guard let engine = hermesTurn?.engine else { return }
+        promptJump?.backToLatest()
         hermesCacheEpoch = CacheStore.hermesCacheEpoch(serverURL: engine.server)
         guard case .canonicalChat(let profile) = engine.target else { return }
         let cachedRoot = hermesCacheRoot ?? hermesCache.flatMap {
@@ -8104,11 +8373,12 @@ struct LiveActivitySegment: Identifiable, Equatable {
     let id: String
     let kind: Kind
     var range: Range<Int>
+    var precedesReply = false
 
     static func append(_ kind: Kind, range: Range<Int>, to segments: inout [Self]) {
         guard !range.isEmpty else { return }
         if let last = segments.last, last.kind == kind, last.range.upperBound == range.lowerBound {
-            segments[segments.count - 1].range = last.range.lowerBound..<range.upperBound
+            segments[segments.count - 1] = Self(id: last.id, kind: kind, range: last.range.lowerBound..<range.upperBound)
         } else {
             segments.append(Self(id: "live-activity-\(UUID().uuidString)", kind: kind, range: range))
         }
@@ -8121,14 +8391,18 @@ struct LiveActivitySegment: Identifiable, Equatable {
         }
     }
 
+    func reasoningSlice(in text: String) -> Substring {
+        let bytes = text.utf8
+        let start = bytes.index(bytes.startIndex, offsetBy: range.lowerBound)
+        let end = bytes.index(start, offsetBy: range.count)
+        return text[start..<end]
+    }
+
     func activity(reasoning: String, tools: [ToolCall], anchor: String?, order: Int) -> TranscriptActivity {
         switch kind {
         case .reasoning:
-            let bytes = reasoning.utf8
-            let start = bytes.index(bytes.startIndex, offsetBy: range.lowerBound)
-            let end = bytes.index(start, offsetBy: range.count)
             return .reasoning(ReasoningGroup(id: id, anchorMessageID: anchor,
-                                            text: String(decoding: bytes[start..<end], as: UTF8.self), activityOrder: order))
+                                            text: String(reasoningSlice(in: reasoning)), activityOrder: order))
         case .tools:
             return .tools(ToolCallGroup(id: id, anchorMessageID: anchor,
                                        toolCalls: Array(tools[range]), activityOrder: order))
@@ -8376,7 +8650,7 @@ extension ChatViewModel {
             .union(toolCallGroups.compactMap(\.anchorMessageID))
     }
 
-    nonisolated private static func hasTranscriptMessageRowContent(_ message: ChatMessage) -> Bool {
+    nonisolated static func hasTranscriptMessageRowContent(_ message: ChatMessage) -> Bool {
         if message.content?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
             return true
         }
@@ -8650,7 +8924,8 @@ private extension ToolCall {
             duration: payload.duration ?? duration,
             isError: payload.isError ?? isError,
             isCompleted: true,
-            startedAt: startedAt
+            startedAt: startedAt,
+            imagePath: payload.imagePath ?? imagePath
         )
     }
 }
@@ -8698,12 +8973,16 @@ struct SpeechTextNormalizer {
 
 enum ServerTTSPolicy {
     static let maximumTextLength = 5000
-    static let maximumHermesTextLength = 4000
     static let defaultVoice = "en-US-AriaNeural"
 
-    static func shouldUseServerTTS(for text: String, onHermes: Bool = false) -> Bool {
-        onHermes ? text.unicodeScalars.count <= maximumHermesTextLength : text.count <= maximumTextLength
+    static func shouldUseServerTTS(for text: String) -> Bool {
+        text.count <= maximumTextLength
     }
+}
+
+enum ListenAudioSource {
+    case data(Data)
+    case file(HermesSpeechClip)
 }
 
 @MainActor
@@ -8723,6 +9002,7 @@ protocol ListenAudioPlaying: AnyObject {
 @MainActor
 final class ListenAudioPlayer: NSObject, ListenAudioPlaying {
     private let player: AVAudioPlayer
+    private let clip: HermesSpeechClip?
     var onFinish: (@MainActor () -> Void)?
     var currentTime: TimeInterval {
         get { player.currentTime }
@@ -8734,8 +9014,19 @@ final class ListenAudioPlayer: NSObject, ListenAudioPlaying {
         set { player.rate = newValue }
     }
 
-    init(data: Data) throws {
-        player = try AVAudioPlayer(data: data)
+    convenience init(data: Data) throws {
+        try self.init(source: .data(data))
+    }
+
+    init(source: ListenAudioSource) throws {
+        switch source {
+        case .data(let data):
+            clip = nil
+            player = try AVAudioPlayer(data: data)
+        case .file(let clip):
+            self.clip = clip
+            player = try AVAudioPlayer(contentsOf: clip.url)
+        }
         super.init()
         player.delegate = self
         player.enableRate = true
@@ -8883,6 +9174,8 @@ protocol ListenAudioSessionControlling {
 
 @MainActor
 final class ListenAudioSessionController: ListenAudioSessionControlling {
+    private var ownsAudioSession = false
+
     func activate() {
         guard !ComposerAudioCaptureState.shared.isCapturing else { return }
 
@@ -8891,10 +9184,13 @@ final class ListenAudioSessionController: ListenAudioSessionControlling {
             ListenAudioSessionConfiguration.category,
             mode: ListenAudioSessionConfiguration.mode
         )
-        try? session.setActive(true)
+        guard (try? session.setActive(true)) != nil else { return }
+        ownsAudioSession = true
     }
 
     func deactivate() {
+        guard ownsAudioSession else { return }
+        ownsAudioSession = false
         guard !ComposerAudioCaptureState.shared.isCapturing else { return }
         try? AVAudioSession.sharedInstance().setActive(
             false,

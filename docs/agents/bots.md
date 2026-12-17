@@ -98,7 +98,13 @@ it failed when the host settles. Busy sends map through `BotPromptMode`: Queue i
 `session.steer` (a refusal keeps the draft and the run), and Stop & send is
 `session.redirect`. Stop is `session.interrupt`, confirmed first only when a queued prompt
 or an open request would be lost; any client's stop (an interrupted `message.complete`)
-clears the bubble. A Send
+clears the bubble. On a Webapp host each queued prompt is its own admission with a menu
+(#1743): Edit (`prompt.replace_queued`, needs `replace` in the row's `controls`; the edit
+goes to the back of the queue as a new admission, one `submission_id` per Save), Steer Now
+(`prompt.steer_queued`, needs `steer` and a running turn) and Delete (`prompt.cancel`, every
+row; on a row the queue just started it stops that turn). None is retried; the list follows
+the host's next `pending`. A refusal's `message` is only its reason code, so any refusal shows
+"This prompt has already started or changed." A dashboard's merged slot offers Copy only. A Send
 shows no model or reasoning change: no `config.set` or `session.cwd.set` goes out.
 Send and Queue carry staged files (#1012; see the attachments section below). New Session
 is the home's Sessions side (see Sessions list on Hermes below), on the server's picked
@@ -198,7 +204,10 @@ its `display` when the host names one (#508). A new goal waits for a running tur
 webui; the control verbs (the host's `is_goal_control`) run mid-turn, since a goal's own
 turns keep the session busy, and a resume's message then joins the host's queue. A 4004
 refusal keeps the host's message, a 4001 reattaches, and a typed `/goal` that fails keeps
-its draft. The goal menu reads `session.control.read`
+its draft. Goal Details shows the goal’s status, waiting or pause reason, turn budget,
+completion criteria, checks and subgoals from the current attach. It shares the goal
+menu’s control snapshot, including updates that only change checks or wait conditions.
+The goal menu reads `session.control.read`
 on each attach and every `session.control.update`, and lists the loop and heartbeat beside
 the goal (#1142): Pause or Resume, behind one confirmation, is one `session.control
 {action: "loop.pause"…}` whose reply snapshot shows unless a control frame came first, and
@@ -245,9 +254,9 @@ chat's rewind (`promptRewind`) with that text, from a tap only. A failed turn sh
 Its delegated workers are `HermesChatActivity.delegatedWork` (#1140), a
 `HermesDelegatedWork` (below) on the chat's own socket and attach: listed once connected, on a tap
 of the button or the sheet's refresh, and after coalesced `subagent.*` lifecycle frames, never
-polled; a reset or leaving drops it. While it counts a worker, `ChatView` shows its own glass
-toolbar button after the action cluster (`person.2` and a plain count; hidden on the offline
-cache's copy) that opens `HermesDelegatedWorkView`. A history row with
+polled; a reset or leaving drops it. While it counts a worker, the `person.2` button in
+`ChatView` opens `HermesDelegatedWorkView`. It shares a toolbar group with the count from
+`HermesChatActivity.processes`. The offline copy hides both buttons. A history row with
 `display_kind: "async_delegation_complete"` draws as `HermesDelegationCompletionCard`; live, it
 arrives with the newest rows the delivery's turn re-reads when it ends.
 
@@ -329,10 +338,11 @@ open here: a room's session (`HermesSessionRow.isRoomSession`, hidden and titled
 is left out of search results and the Archived screen (#1127 decision 7, #1146).
 
 Every bot route ends in the Bots inbox (#1146): its row and pinned tile, a bot search result, a
-deep link, a push tap and a Live Activity tap set `BotInboxSelection`, a Sessions search hit
-and an Archived Bot Chat row go through the bot deep link first, and the selection's
-`chat(server:connection:)` opens `ChatView` on the bot's `.canonicalChat` with the link's
-root as `linkedRoot`. The inbox owns what follows: Update sign-in pops back to the inbox's sign-in form
+deep link, a push tap and a Live Activity tap set `BotInboxSelection`. Archived Bot Chats
+and Sessions hits without a passage go through the bot deep link first. A Sessions hit with
+a passage supplies a `BotDestination` directly so the excerpt stays out of the URL.
+The selection's `chat(server:connection:)` opens `ChatView` on the bot's `.canonicalChat` with
+the destination's root as `linkedRoot`. The inbox owns what follows: Update sign-in pops back to the inbox's sign-in form
 (it installs its own `HermesUpdateSignInModifier`), and the device-local read mark (#506) is
 set on open and return. A bot link closes the Hermes home's Settings, so one opened from an
 Archived screen under Settings lands on the inbox. A deliberately archived Bot Chat is not the
@@ -433,7 +443,7 @@ may not see it and Hermex parses no extra state. `rejected` reads as no longer
 taking steering and never shows "Steer sent". Steer is sent once, never retried,
 and only while the worker is still in the roster for the same attach; a lost
 reply has an unknown outcome. Pausing new spawns is host-wide and has no
-control here. Every wider delegation, process, spawn-tree and verification RPC
+control here. Every wider delegation, spawn-tree and verification RPC
 remains outside the BotClient allowlist.
 
 Completed async delegation is durable transcript history, not user authorship.
@@ -452,6 +462,19 @@ The three method names, exact parameters and result shapes were verified against
 validation. The completion display kind and metadata were verified at the same
 pin in `gateway/wake.py`, `hermes_state_messages.py` and
 `tui_gateway/session_history.py`.
+
+**Background processes.** The count beside workers shows how many processes
+are running. On a crowded compact toolbar, More lists workers and processes
+together. The count stays available while the host lists finished rows. Hosts
+without process support show no button. For other initial read failures,
+the button opens Refresh without claiming a count. Hermex
+reads `process.list` on attach, at turn end, on opening the sheet and on manual
+refresh. Live `agent.terminal.output` chunks extend the matching running row.
+The sheet keeps up to 64 rows, running first, with up to 16 KiB of output each.
+No process state is cached offline. After confirmation, Hermex re-lists and
+sends `process.kill` once with the attached runtime as `session_id` and the
+row's `session_id` as `process_id`. Never send `process.stop`. Its dashboard
+handler calls `kill_all()` across the registry, including other sessions.
 
 A blocking request is whatever has parked the bot. The gateway sends JSON-RPC
 server requests with string ids; at the pin the methods are `clarify`,
@@ -707,9 +730,8 @@ the session cwd; that warning does not reject the prompt. The path remains
 available to agent tools. Actual document interpretation depends on the host's
 tools and file format.
 
-These upload handlers were rechecked against installed Hermes Agent 0.21.2 source
-on 2026-09-14, together with prompt preprocessing and text-mode image routing.
-No live upload or prompt was executed. The compatibility pin is unchanged.
+Both upload handlers were checked against the 1.0.0 pin (`2e0157dd`) and a
+disposable local host with a synthetic image and PDF. Neither reports byte progress.
 Missing methods/routes fail visibly and preserve the draft; removing attachments
 leaves the existing text-only path available. Cancellation and partial failure
 never submit the partial set. Files already uploaded remain host-owned; there is
@@ -717,6 +739,18 @@ no verified session-scoped delete API, and the client never deletes guessed path
 Cancel upload retains the local draft. A lost prompt acknowledgment preserves text
 and local copies; recovery silently restores them to the ordinary composer.
 Accepted sends clear the durable record before deleting local copies.
+
+On Send or Queue, the composer tracks staged files by ID in upload order
+([#1419](https://github.com/uzairansaruzi/hermex/issues/1419)). It names the file
+being read or uploaded and checks off each acknowledgment. If the active or
+failed file falls past the first three tiles, its badge appears on the collapsed
+count. Tap the count to reveal that file in the strip. The composer guards the
+captured files against removal, editing and repeat submission through the prompt
+acknowledgment. Cancel and a stale upload clear the marks and release the files.
+A failure keeps the draft and marks the file until it’s removed, replaced or sent
+again. Editing an earlier paste clears its checkmark and leaves the failed file
+marked. A retry uploads the whole set on the current attach, including earlier
+successes.
 
 A Hermes chat takes this path (#1012). `ChatAttachmentCoordinator`
 stages only the local copy under the same limits and image conversion, under the
@@ -1291,9 +1325,12 @@ through `HermesWorkspaceFileClient` (#1112), the `WorkspaceFileClient` beside we
 `WebUIWorkspaceFileClient`. The chat's workspace (`HermesWorkspaceContext`) is its server,
 Profile, stored key, and the `cwd` and `terminal_backend` the latest `session.info` or attach
 reports; a Move to Project changes `cwd`, and the open tree drops everything and lists the new
-folder. Files and file links show only on a `local` backend, where the folder is on the host the
-dashboard reads; any other backend, or no `session.info` yet, hides them. The composer's `@`
-panel (#1113) and Git (#1114) read the same context.
+folder. Files opens the chat's outputs once the session has a stored key and a working folder.
+Output previews use the same session-scoped downloads as transcript media. Workspace can
+browse local and SSH folders. When the shared gateway omits `terminal_backend`, the first
+workspace read establishes which filesystem the Profile uses. Each folder list, text preview
+and download checks that the Profile still uses that backend. Transcript workspace links, the composer's
+`@` panel (#1113) and Git (#1114) still require an explicitly local workspace.
 
 - **Fence.** `/api/fs/*` reads any host path a signed-in client names, so the fence is the
   client's rule, not a security boundary. Paths across the seam are workspace-relative; only the
@@ -1311,8 +1348,8 @@ panel (#1113) and Git (#1114) read the same context.
   subfolder that row's failure; `EACCES` is a permission failure. None reports an error.
 - **Lazy folders.** The host lists one folder at a time, and a macOS-protected folder (Desktop,
   Documents, Downloads, …) can block 6–11 s before answering `Interrupted system call`. So a
-  Hermes chat's Files opens with every folder closed and lists one only when tapped; webui opens
-  its top-level folders (#1138).
+  Hermes chat lists the workspace root only after Workspace is selected. Each folder stays
+  closed until tapped. Webui opens its top-level folders (#1138).
 - **Hidden folders.** The listing hides `.git .hg .svn .cache .next .turbo .venv __pycache__
   build dist node_modules target venv` and credential files, as Desktop does; the app adds no
   workaround. A symlinked folder lists as a file, so it is not browsable and opens the preview's
@@ -1343,17 +1380,19 @@ panel (#1113) and Git (#1114) read the same context.
 - **Files search (#1389).** A Files query the `@` panel would send as `@file:name` also asks
   that search, debounced, and lists the host's file hits (never folders) in a Workspace
   section above the loaded tree's matches ("Open Folders"), minus paths the tree already
-  shows. Pushing Files detaches the chat (#902), so the search names the folder as `cwd`
-  instead of the chat's runtime and runs on a client of its own that joins the shared socket
-  for one reply and leaves; it never reattaches the chat. A spaced name searches like any
-  other; one-character and path-shaped queries filter the loaded tree only. The section stays
+  shows. SSH only supports filtering loaded files. Its empty completion response carries no
+  information about unopened folders, so Files skips the request and shows the limited scope
+  without a retry. The legacy gateway uses `cwd`. The shared gateway requires the runtime ID to search
+  the chat's folder. A separate client joins the Profile's socket for one reply and leaves
+  without reattaching the chat. Spaced names work too. One-character and path-shaped queries
+  filter the loaded tree only. The section stays
   up while the root listing loads or fails, under its error bar and Try Again. Opening a hit
   opens its preview without listing or expanding a folder above it. A reply that lands after
   the `cwd` moved is stale; a failed search shows "Workspace search unavailable" with Try
   Again, never No Matches.
 - **Git reads (#1114).** The Git menu, Changes sheet, diffs and turn-changes card read
   through `HermesGitClient`, the `GitDataClient` beside webui's `WebUIGitClient`, mapped into
-  webui's Git models. Same `local` gate as Files; a folder outside a repository hides Git. It
+  webui's Git models. A folder outside a repository hides Git. It
   shows the whole repository holding the `cwd`: `GET /api/fs/git-root?path=<cwd>` resolves the
   root once per folder, and `git/status`, `git/review/list?scope=uncommitted` and
   `git/review/diff` all take `path=<root>`, since their paths are root-relative. Rows are
@@ -1671,8 +1710,9 @@ A share (not a Shortcut text) first opens the Share To sheet over the list (#191
 session over the list, a Bot Chat through `pendingBotDestination` on the Bots tab. A group room
 takes text only, since `groups.send` carries no files: its row is disabled for a share with files,
 and a text share is consumed as the room opens, its text handed over in memory
-(`BotInboxSelection.open(room:draft:)`) and cleared once the room shows, so a rebuilt room view
-never offers it again. Rooms list from the inbox's room list, cached rows included; the sheet opens the inbox if it is idle and closes it on dismiss unless it handed a room to Bots; a Bot Chat pick closes it before the draft move, so the Bots tab opens its own inbox and dismissal can't close that one. The sheet lists what the extension skipped, since Bot Chat and rooms show no share notice. A share queued behind a room pick waits while that room stays open (`sharedRoom`), then turns to Sessions once the user leaves it: in compact layout, turning to Sessions clears the Bots selection and the room's handed-over text with it. Cancel or swipe-down releases the share,
+(`BotInboxSelection.open(room:draft:)`). The reader consumes that handoff once and appends the text
+to any existing draft. Text that arrives during an unresolved send waits in memory until the draft
+can be edited again. Rooms list from the inbox's room list, cached rows included; the sheet opens the inbox if it is idle and closes it on dismiss unless it handed a room to Bots; a Bot Chat pick closes it before the draft move, so the Bots tab opens its own inbox and dismissal can't close that one. The sheet lists what the extension skipped, since Bot Chat and rooms show no share notice. A share queued behind a room pick waits while that room stays open (`sharedRoom`), then turns to Sessions once the user leaves it. In compact layout this clears the Bots selection and parks the draft in the inbox. Cancel or swipe-down releases the share,
 which is offered again on the next foreground. A share stays reserved while the sheet is open, and the extension skips
 content already queued or reserved, so a reservation left by an earlier launch (the app quit or was
 killed over the sheet) returns to the queue on the next reserve (`reservationOwner`) instead of after
@@ -2223,7 +2263,7 @@ All / Bots / Messages filter. Bot names use the current roster, including hidden
 bots when a query matches. A bot's chat is searched on the host (#1146):
 `BotInbox.searchBotChats` asks `HermesREST.sessionSearch` once per roster Profile while the
 inbox is live, keeps each Profile's Bot Chat match (who wrote it, and the FTS snippet), and a
-hit opens that bot's chat. Only the roster's current Bot Chat (`canonical_session` root or tip)
+hit opens that passage in the bot's chat. Only the roster's current Bot Chat (`canonical_session` root or tip)
 counts; a replaced one under the same title is not a hit. A match on the session id names no message (no `role`), so that hit
 shows as the bot's plain result. Room messages stay local: user/member messages from group room
 pages this iPhone has loaded, under the label “Messages saved on this iPhone.” Bot Chat's own
@@ -2342,9 +2382,9 @@ depends on a command in flight, so rows don't change while one runs. It sets
 a scheduled post's task included) with the message's first non-empty line, the
 message's `thread_id` (an unthreaded member message starts a fresh one), and
 `@handle` before the draft for a member unless the draft's first word already is
-that mention. Cancelling the chip or an accepted send clears it. A reply becomes that
-thread's current discussion instead of queuing an independent thread. It does not
-promise immediate cancellation of already running work.
+that mention. Cancelling or switching a reply removes only the unchanged prefix that
+Hermex inserted. Typed mentions stay in the draft. An accepted send clears the chip.
+A reply continues its thread. Work already in progress may still finish.
 `groups.send` acknowledges a durable append and admission, not a bot response.
 The result inserts one bubble by sequence without advancing the log read cursor;
 polling cannot duplicate that bubble or skip earlier events. The server may trim
@@ -2356,8 +2396,11 @@ thread and text; ordinary Send in that composer stays disabled while its outcome
 is unresolved, and the reply chip cannot be cancelled. The room keeps one draft and one uncertain send.
 Pending log suppression matches the exact server event identity, not the thread,
 so earlier user messages in a continued thread remain visible.
-Pending commands are invalidated before a room closes or backgrounds. Drafts and
-uncertain commands stay with that room reader in memory, never another connection.
+Pending commands are invalidated before a room closes or backgrounds. While the
+inbox is alive, leaving a room preserves its draft, reply and unconfirmed send in
+memory. Reopening the same room can resume them under the same connection and
+authority epoch. Only Retry can resubmit an unconfirmed send. Removing a room or
+changing the connection identity clears the corresponding drafts.
 
 Stop targets every bot in the room without confirmation. Its `cancelled` receipt
 is informational; the status stays Stopping until a subsequent state read reports

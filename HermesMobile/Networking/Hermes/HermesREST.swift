@@ -12,8 +12,14 @@ enum HermesREST: Equatable, Sendable {
 
     static let sessionPageSize = 100
     static let transcriptPageSize = 100
+    static let promptPageSize = 120
     static let sessionSearchLimit = 50
     static let sessionSearchMaximum = 100
+
+    enum Socket: String, Sendable {
+        case gateway
+        case speakStream = "speak-stream"
+    }
 
     case status
     case dashboardPage
@@ -23,7 +29,7 @@ enum HermesREST: Equatable, Sendable {
     case identity
     case profilesActive
     case ticket
-    case profileTicket(profile: String)
+    case profileTicket(profile: String, socket: Socket = .gateway)
     case deleteProfile(name: String)
     case uploadImage(profile: String, filename: String, dataURL: String)
     case transcribe(profile: String, dataURL: String, mimeType: String)
@@ -49,6 +55,9 @@ enum HermesREST: Equatable, Sendable {
     case restartDashboard
     case pluginsHub
     case sessionMessages(key: String, profile: String, offset: Int? = nil)
+    case sessionTimeline(key: String, profile: String, after: Int)
+    case sessionMessagesAround(key: String, profile: String, rowID: Int)
+    case sessionMessagesForward(key: String, profile: String, offset: Int)
     case sessionList(profile: String, offset: Int, archived: Bool = false, scheduled: Bool = false, limit: Int? = nil)
     case sessionScan(profile: String, offset: Int)
     case updateSession(key: String, profile: String, change: HermesSessionChange, identity: HermesSessionWriteIdentity?)
@@ -70,8 +79,8 @@ enum HermesREST: Equatable, Sendable {
     case skills(profile: String?)
     case setSkill(name: String, enabled: Bool, profile: String?)
     case skillContent(name: String, profile: String?)
-    case fsList(path: String)
-    case fsReadText(path: String)
+    case fsList(path: String, profile: String? = nil)
+    case fsReadText(path: String, profile: String? = nil)
     case gitRoot(path: String)
     case gitStatus(repository: String)
     case gitChanges(repository: String)
@@ -101,7 +110,6 @@ enum HermesREST: Equatable, Sendable {
     case setPlatformNote(profile: String)
     case profileSoul(name: String)
     case setProfileSoul(name: String, content: String)
-    case speak(text: String, profile: String)
     case analyticsUsage(days: Int, profile: String)
     case analyticsModels(days: Int, profile: String)
     case kanbanConfig
@@ -124,6 +132,7 @@ enum HermesREST: Equatable, Sendable {
     case kanbanEditBoard(slug: String, body: [String: BotJSON])
     case kanbanArchiveBoard(slug: String)
     case kanbanSwitchBoard(slug: String)
+    case kanbanModelOptions
     case updateCheck(force: Bool)
     case updateApply
     case updateForce(actionID: String?)
@@ -176,10 +185,10 @@ enum HermesREST: Equatable, Sendable {
         case .identity: return Self.get(base.appendingPathComponent("api/auth/me"))
         case .profilesActive: return Self.get(base.appendingPathComponent("api/profiles/active"))
         case .ticket: return try Self.send("POST", base.appendingPathComponent("api/auth/ws-ticket"), [:])
-        case .profileTicket(let profile):
+        case .profileTicket(let profile, let socket):
             guard var parts = URLComponents(url: base.appendingPathComponent("api/webapp/socket-ticket"),
                                             resolvingAgainstBaseURL: false) else { throw BotFailure.invalidAddress }
-            parts.queryItems = [URLQueryItem(name: "socket", value: "gateway"), URLQueryItem(name: "profile", value: profile)]
+            parts.queryItems = [URLQueryItem(name: "socket", value: socket.rawValue), URLQueryItem(name: "profile", value: profile)]
             guard let url = parts.url else { throw BotFailure.invalidAddress }
             return Self.bare("POST", url)
         case .deleteProfile(let name):
@@ -265,6 +274,29 @@ enum HermesREST: Equatable, Sendable {
             }
             guard let url = parts.url else { throw BotFailure.invalidAddress }
             return Self.get(url)
+        case .sessionMessagesForward(let key, let profile, let offset):
+            guard Self.isSegment(key), !profile.isEmpty, offset >= 0 else { throw BotFailure.invalidAddress }
+            return try Self.pathQuery(base, "api/sessions/\(key)/messages", [
+                URLQueryItem(name: "profile", value: profile),
+                URLQueryItem(name: "order", value: "oldest"),
+                URLQueryItem(name: "limit", value: String(Self.promptPageSize + 2)),
+                URLQueryItem(name: "offset", value: String(offset)),
+                URLQueryItem(name: "include_compacted", value: "true")
+            ])
+        case .sessionTimeline(let key, let profile, let after):
+            guard Self.isSegment(key), !profile.isEmpty, after >= 0 else { throw BotFailure.invalidAddress }
+            return try Self.pathQuery(base, "api/sessions/\(key)/timeline", [
+                URLQueryItem(name: "profile", value: profile),
+                URLQueryItem(name: "after_row_id", value: String(after)),
+                URLQueryItem(name: "limit", value: "500")
+            ])
+        case .sessionMessagesAround(let key, let profile, let rowID):
+            guard Self.isSegment(key), !profile.isEmpty, rowID > 0 else { throw BotFailure.invalidAddress }
+            return try Self.pathQuery(base, "api/sessions/\(key)/messages/around", [
+                URLQueryItem(name: "profile", value: profile),
+                URLQueryItem(name: "row_id", value: String(rowID)),
+                URLQueryItem(name: "limit", value: String(Self.promptPageSize))
+            ])
         case .sessionList(let profile, let offset, let archived, let scheduled, let limit):
             guard !profile.isEmpty, offset >= 0,
                   var parts = URLComponents(url: base.appendingPathComponent("api/sessions"), resolvingAgainstBaseURL: false)
@@ -356,20 +388,10 @@ enum HermesREST: Equatable, Sendable {
             parts.queryItems = [URLQueryItem(name: "name", value: name)] + (parts.queryItems ?? [])
             guard let url = parts.url else { throw BotFailure.invalidAddress }
             return Self.get(url)
-        case .fsList(let path):
-            guard var parts = URLComponents(url: base.appendingPathComponent("api/fs/list"), resolvingAgainstBaseURL: false)
-            else { throw BotFailure.invalidAddress }
-            parts.queryItems = [URLQueryItem(name: "path", value: path)]
-            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-            guard let url = parts.url else { throw BotFailure.invalidAddress }
-            return Self.get(url)
-        case .fsReadText(let path):
-            guard var parts = URLComponents(url: base.appendingPathComponent("api/fs/read-text"), resolvingAgainstBaseURL: false)
-            else { throw BotFailure.invalidAddress }
-            parts.queryItems = [URLQueryItem(name: "path", value: path)]
-            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-            guard let url = parts.url else { throw BotFailure.invalidAddress }
-            return Self.get(url)
+        case .fsList(let path, let profile):
+            return try Self.fileQuery(base, "api/fs/list", path: path, profile: profile)
+        case .fsReadText(let path, let profile):
+            return try Self.fileQuery(base, "api/fs/read-text", path: path, profile: profile)
         case .gitRoot(let path):
             return try Self.pathQuery(base, "api/fs/git-root", [URLQueryItem(name: "path", value: path)])
         case .gitStatus(let repository):
@@ -454,9 +476,6 @@ enum HermesREST: Equatable, Sendable {
         case .setProfileSoul(let name, let content):
             guard Self.isSegment(name) else { throw BotFailure.invalidAddress }
             return try Self.send("PUT", base.appendingPathComponent("api/profiles/\(name)/soul"), ["content": .string(content)])
-        case .speak(let text, let profile):
-            guard !profile.isEmpty else { throw BotFailure.invalidAddress }
-            return try Self.send("POST", try Self.url(base, "api/audio/speak", profile: profile), ["text": .string(text)])
         case .analyticsUsage(let days, let profile): return try Self.analytics(base, "usage", days: days, profile: profile)
         case .analyticsModels(let days, let profile): return try Self.analytics(base, "models", days: days, profile: profile)
         case .kanbanConfig: return try Self.kanban(base, ["config"])
@@ -521,6 +540,7 @@ enum HermesREST: Equatable, Sendable {
         case .kanbanSwitchBoard(let slug):
             guard Self.isSegment(slug) else { throw BotFailure.invalidAddress }
             return try Self.kanban(base, ["boards", slug, "switch"], [], "POST", [:])
+        case .kanbanModelOptions: return try Self.kanban(base, ["model-options"])
         }
     }
 
@@ -546,6 +566,23 @@ enum HermesREST: Equatable, Sendable {
     enum UpgradePass: Equatable, Sendable {
         case ticket(String)
         case pageToken(String)
+
+        var queryItem: URLQueryItem {
+            switch self {
+            case .ticket(let ticket): URLQueryItem(name: "ticket", value: ticket)
+            case .pageToken(let token): URLQueryItem(name: "token", value: token)
+            }
+        }
+    }
+
+    static func speakStreamUpgrade(base: URL, profile: String, pass: UpgradePass) throws -> URLRequest {
+        guard !profile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              var parts = URLComponents(url: base.appendingPathComponent("api/audio/speak-stream"), resolvingAgainstBaseURL: false)
+        else { throw BotFailure.invalidAddress }
+        parts.scheme = base.scheme == "https" ? "wss" : "ws"
+        parts.queryItems = [URLQueryItem(name: "profile", value: profile), pass.queryItem]
+        guard let url = parts.url else { throw BotFailure.invalidAddress }
+        return URLRequest(url: url)
     }
 
     static func gatewayUpgrade(base: URL, pass: UpgradePass, profile: String? = nil) throws -> URLRequest {
@@ -569,12 +606,8 @@ enum HermesREST: Equatable, Sendable {
                                         resolvingAgainstBaseURL: false)
         else { throw BotFailure.invalidAddress }
         parts.scheme = base.scheme == "https" ? "wss" : "ws"
-        let credential = switch pass {
-        case .ticket(let ticket): URLQueryItem(name: "ticket", value: ticket)
-        case .pageToken(let token): URLQueryItem(name: "token", value: token)
-        }
         parts.queryItems = [URLQueryItem(name: "board", value: board), URLQueryItem(name: "since", value: String(max(0, since))),
-                            credential]
+                            pass.queryItem]
         guard let url = parts.url else { throw BotFailure.invalidAddress }
         return URLRequest(url: url)
     }
@@ -592,11 +625,7 @@ enum HermesREST: Equatable, Sendable {
         guard var parts = URLComponents(url: screenRoute(base, "stream"), resolvingAgainstBaseURL: false)
         else { throw BotFailure.invalidAddress }
         parts.scheme = base.scheme == "https" ? "wss" : "ws"
-        let credential = switch pass {
-        case .ticket(let ticket): URLQueryItem(name: "ticket", value: ticket)
-        case .pageToken(let token): URLQueryItem(name: "token", value: token)
-        }
-        parts.queryItems = [credential, URLQueryItem(name: "stream_ticket", value: streamTicket)]
+        parts.queryItems = [pass.queryItem, URLQueryItem(name: "stream_ticket", value: streamTicket)]
         guard let url = parts.url else { throw BotFailure.invalidAddress }
         return URLRequest(url: url)
     }
@@ -623,6 +652,12 @@ enum HermesREST: Equatable, Sendable {
         guard !repository.isEmpty else { throw BotFailure.invalidAddress }
         return try send("POST", base.appendingPathComponent("api/plugins/hermex-push/git").appendingPathComponent(route),
                         fields.merging(["path": .string(repository)]) { $1 })
+    }
+
+    private static func fileQuery(_ base: URL, _ route: String, path: String, profile: String?) throws -> URLRequest {
+        var items = [URLQueryItem(name: "path", value: path)]
+        if let profile { items.append(URLQueryItem(name: "profile", value: profile)) }
+        return try pathQuery(base, route, items)
     }
 
     private static func pathQuery(_ base: URL, _ route: String, _ items: [URLQueryItem]) throws -> URLRequest {
