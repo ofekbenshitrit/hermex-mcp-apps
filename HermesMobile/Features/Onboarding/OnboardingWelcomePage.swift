@@ -72,9 +72,19 @@ private struct WelcomeWordmark: View {
         Color.clear
             .aspectRatio(1.55, contentMode: .fit)
             .overlay {
-                HermexPixelField(tint: .onboardingGold)
-                HermesHeaderLogo(selectedColor: HeaderLogoColor.color(for: HeaderLogoColor.defaultHex))
-                    .padding(.horizontal, 16)
+                GeometryReader { proxy in
+                    let side = min(proxy.size.width, proxy.size.height) * 0.66
+                    ZStack {
+                        HermexPixelField(tint: .onboardingKuro)
+                        Image("AppIconKuroPreview")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: side, height: side)
+                            .shadow(color: Color.onboardingKuro.opacity(0.4), radius: side * 0.14, y: side * 0.05)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                }
             }
     }
 }

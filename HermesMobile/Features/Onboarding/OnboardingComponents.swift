@@ -3,6 +3,7 @@ import UIKit
 
 extension Color {
     static let onboardingGold = Color(red: 1, green: 0.75, blue: 0.15)
+    static let onboardingKuro = Color(red: 1, green: 0.53, blue: 0.83)
 }
 
 struct OnboardingPrimaryButtonStyle: ButtonStyle {
