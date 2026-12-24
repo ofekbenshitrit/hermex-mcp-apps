@@ -19,8 +19,9 @@ Verified configuration:
 
 Recommended branching strategy (confirm before creating branches):
 
-- Keep local `master` closely aligned with `upstream/master`.
-- Develop MCP Apps work on dedicated feature branches (e.g., `feat/mcp-apps-protocol`, `feat/mcp-apps-webview`) or a clean integration branch rebased/merged regularly against `upstream/master`.
+- `master` is the fork's product line. It carries the fork's work and takes `upstream/master` in by merge; it is not a mirror, so `git diff upstream/master..master` is the fork's delta.
+- Cut a short branch per piece of work off `master`, merge it back into `master`, and delete the branch name. One branch per concern keeps a sync conflict to a single hunk.
+- One live branch plus `master` — earlier fork work that has been merged is history, not a branch to keep.
 
 ## Syncing with Upstream
 
@@ -33,9 +34,15 @@ Recommended branching strategy (confirm before creating branches):
    git log --oneline HEAD..upstream/master
    git diff --stat HEAD..upstream/master
    ```
-3. **Integrate upstream changes** (only after reviewing impact and obtaining approval if rebasing/rewriting history):
-   - Prefer clean merges or rebases of isolated feature branches onto `upstream/master`.
+3. **Integrate upstream changes on `master`, which is the fork's line:**
+   ```zsh
+   git switch master
+   git merge upstream/master --no-edit
+   git push origin master
+   ```
+   - Resolve conflicts as unions: upstream's new arguments and the fork's line both stay.
    - When upstream changes conflict with custom MCP Apps code, **investigate and explain the implications first** before choosing a resolution. Never assume custom MCP Apps code takes priority over official upstream changes.
+   - Run the gates that work without Xcode (`python3 ci/check_comments.py`, `python3 ci/check_test_waits.py`) and grep for a surviving `<<<<<<<` before pushing, then compile on a Mac.
 
 ## Minimizing Divergence
 

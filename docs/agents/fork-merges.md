@@ -17,7 +17,7 @@ These files change often. Touch them only with a one-line call, and leave the su
 
 A new file under `HermesMobile/` never collides with upstream until the day upstream adds the same path. Name it for the fork behavior (`ChatContentDirection.swift`, `ForkComposerLayout.swift`), and add only that file's membership to `project.pbxproj`. This project does not pick up new files on its own.
 
-Keep fork commits on a branch that exists to be rebased. One concern per commit: direction, then colors, then layout. An unrelated feature branch that also carries fork cosmetics conflicts twice.
+Keep fork commits small and one concern per commit: `master` carries them, and a sync merges `upstream/master` into `master`. A short branch per piece of work merged back into `master` keeps the branch list to one, and an unrelated feature branch that also carries fork cosmetics conflicts twice.
 
 ## Direction
 
