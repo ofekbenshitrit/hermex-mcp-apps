@@ -53,6 +53,7 @@ struct SessionSplitView<Sidebar: View, Detail: View>: View {
     let rootRevision: Int
     var offersHideSidebar = false
     var sidebarRequests = 0
+    var sidebarHasFocus = false
     var search: ChatFind?
     var onCompactBack: (() -> Void)?
     @ViewBuilder let sidebar: Sidebar
@@ -109,8 +110,11 @@ struct SessionSplitView<Sidebar: View, Detail: View>: View {
         .onChange(of: columnVisibility) { old, new in
             isCollapsedByUser = new.isCollapsedByUser(after: old, was: isCollapsedByUser)
         }
+        .onChange(of: sidebarHasFocus) {
+            compactColumn = sidebarHasFocus ? .sidebar : .detail
+        }
         .onChange(of: compactColumn) { _, column in
-            if column == .sidebar { onCompactBack?() }
+            if column == .sidebar && !sidebarHasFocus { onCompactBack?() }
         }
         .onChange(of: rootRevision) {
             columnVisibility = .settled(isRoomy: isRoomy, isCollapsedByUser: isCollapsedByUser)
@@ -213,6 +217,7 @@ struct SessionListRowActions {
     let refreshProjects: () -> Void
     let export: (SessionSummary, SessionExportFormat) -> Void
     var addServer: (() -> Void)?
+    var hasDraft: (SessionSummary) -> Bool = { _ in false }
 }
 
 enum SessionRowActionPolicy {
@@ -347,6 +352,66 @@ struct SessionStartAction: View {
     }
 }
 
+struct HomeStartLayout<Content: View>: View {
+    @ViewBuilder let content: (_ isShort: Bool) -> Content
+
+    var body: some View {
+        GeometryReader { proxy in
+            let isShort = proxy.size.height < 380
+            ScrollView {
+                VStack(spacing: isShort ? 10 : 18) { content(isShort) }
+                    .frame(maxWidth: 318)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, isShort ? 12 : 24)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .themedPageBackground()
+    }
+}
+
+struct SessionStartView: View {
+    let suggestion: SessionSummary?
+    var needsAttention = false
+    let allowsNewChat: Bool
+    let create: () -> Void
+    let open: (SessionSummary) -> Void
+
+    var body: some View {
+        HomeStartLayout { isShort in
+            SessionStartAction(allowsNewChat: allowsNewChat, markHeight: isShort ? 64 : 165, create: create)
+
+            if let suggestion {
+                Button { open(suggestion) } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Label(needsAttention ? "Needs you" : "Continue",
+                                  systemImage: needsAttention ? "exclamationmark.circle" : "clock.arrow.circlepath")
+                                .font(AppFont.footnote(weight: .medium))
+                                .foregroundStyle(.appSecondary)
+                            Text(verbatim: SessionRowView.displayTitle(for: suggestion))
+                                .font(AppFont.callout(weight: .semibold))
+                                .foregroundStyle(.appPrimary)
+                                .lineLimit(3)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.forward")
+                            .font(AppFont.footnote(weight: .semibold))
+                            .foregroundStyle(.appSecondary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(18)
+                    .background(Color(.appSurface), in: .rect(cornerRadius: 20))
+                    .contentShape(.rect(cornerRadius: 20))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
 struct SessionsHeader: View {
     struct Field {
         let isExpanded: Bool
@@ -371,6 +436,7 @@ struct SessionsHeader: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.homeBarOwnsSearch) private var barOwnsSearch
+    @Environment(\.homeUsesSplit) private var usesSplit
     let logoColor: Color
     let avatar: Avatar
     var field: Field?
@@ -404,13 +470,19 @@ struct SessionsHeader: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, compact ? 20 : 24)
-        .padding(.top, compact ? (barOwnsSearch ? 8 : 14) : 28)
+        .padding(.top, topPadding)
         .animation(SessionListMotion.searchChromeAnimation(reduceMotion: reduceMotion), value: isExpanded)
         .animation(SessionListMotion.searchFocusAnimation(reduceMotion: reduceMotion), value: showsClearButton)
         .drivesHomeConnectionStatus(connectionStatus, connection: connection)
     }
 
     private var isExpanded: Bool { field?.isExpanded == true }
+
+    private var topPadding: CGFloat {
+        guard compact else { return 28 }
+        guard barOwnsSearch else { return 14 }
+        return usesSplit ? 22 : 8
+    }
 
     private var showsClearButton: Bool {
         guard let field else { return false }
@@ -1311,7 +1383,7 @@ struct SessionInteractiveRow: View {
     var searchText: String = ""
 
     var body: some View {
-        let isSelected = selectedSessionID != nil && session.sessionId == selectedSessionID
+        let isSelected = selectedSessionID.map { $0 == session.sessionId || $0 == session.hermes?.lineageRoot } ?? false
         Button {
             actions.open(session)
         } label: {
@@ -1322,6 +1394,7 @@ struct SessionInteractiveRow: View {
                 isViewingCachedData: viewModel.isViewingCachedData,
                 isCachedCopyProvisional: viewModel.isCachedCopyProvisional,
                 isUnread: viewModel.isUnread(session),
+                hasDraft: !isSelected && actions.hasDraft(session),
                 attentionState: viewModel.attentionState(for: session),
                 isAttentionStale: viewModel.attentionStatesAreStale,
                 searchExcerpt: viewModel.searchExcerpt(for: session, searchText: searchText)?
@@ -2508,32 +2581,43 @@ struct SessionRowSkeletonConfiguration: Identifiable {
 }
 
 struct OfflineBanner: View {
+    var cached = true
     let isReconnecting: Bool
-    let reconnect: () -> Void
+    let reconnect: (() -> Void)?
 
     var body: some View {
-        Button(action: reconnect) {
-            HStack(spacing: 10) {
-                Label(isReconnecting ? "Reconnecting…" : "Offline — viewing cached version", systemImage: "wifi.slash")
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+        Group {
+            if let reconnect {
+                Button(action: reconnect) { banner }
+                    .buttonStyle(.plain)
+                    .disabled(isReconnecting)
+                    .accessibilityHint("Reconnects now.")
+            } else {
+                banner.accessibilityElement(children: .combine)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+    }
+
+    private var banner: some View {
+        HStack(spacing: 10) {
+            Label(cached && !isReconnecting ? "Offline — viewing cached version" : "Reconnecting…", systemImage: "wifi.slash")
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if reconnect != nil {
                 Image(systemName: "arrow.clockwise")
                     .accessibilityHidden(true)
             }
-            .font(AppFont.subheadline(weight: .medium))
-            .foregroundStyle(.appPrimary)
-            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 4)
-            .background(Color.orange.opacity(0.12), in: .rect(cornerRadius: 16))
-            .contentShape(.rect(cornerRadius: 16))
         }
-        .buttonStyle(.plain)
-        .disabled(isReconnecting)
-        .accessibilityHint("Reconnects now.")
-        .padding(.horizontal, 16)
+        .font(AppFont.subheadline(weight: .medium))
+        .foregroundStyle(.appPrimary)
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .padding(.horizontal, 14)
         .padding(.vertical, 4)
+        .background(Color.orange.opacity(0.12), in: .rect(cornerRadius: 16))
+        .contentShape(.rect(cornerRadius: 16))
     }
 }
 

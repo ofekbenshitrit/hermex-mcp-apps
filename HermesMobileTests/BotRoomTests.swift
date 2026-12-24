@@ -267,6 +267,31 @@ import XCTest
         XCTAssertEqual(log.events.map(\.seq), [3, 204])
     }
 
+    func testFindingInARoomFiltersMessagesByMember() throws {
+        let room = try XCTUnwrap(BotGroupRoom(RoomFixture.room(latest: 3)))
+        func message(_ seq: Int, kind: String, actor: String, text: String) -> BotRoomEvent? {
+            BotRoomEvent(.object(["seq": .number(Double(seq)), "kind": .string(kind),
+                                  "actor": .object(["id": .string(actor)]), "payload": .object(["text": .string(text)])]))
+        }
+        let events = [
+            message(1, kind: "message.user", actor: "user", text: "Can we deploy tonight?"),
+            message(2, kind: "message.member", actor: "chief", text: "I can deploy after the check."),
+            message(3, kind: "message.member", actor: "chief", text: "The check is clean."),
+            BotRoomEvent(RoomFixture.event(4, kind: "turn.failed")),
+        ].compactMap { $0 }
+        let find = ChatFind()
+        find.open()
+        find.query = "deploy"
+        let request = try XCTUnwrap(find.request)
+
+        find.run(request, matches: ChatMatch.room(events, in: room, term: request.text))
+        XCTAssertEqual(find.visible.map(\.renderID), ["1", "2"])
+
+        find.speaker = .member("chief")
+        XCTAssertEqual(find.visible.map(\.renderID), ["2"])
+        XCTAssertEqual(find.visible.first?.sender, "chief-of-staff")
+    }
+
     func testARoomIsNewUntilItsFirstUserOrMemberMessage() async throws {
         func events(_ kinds: String...) -> [BotRoomEvent] {
             kinds.enumerated().compactMap { BotRoomEvent(RoomFixture.event($0.offset + 1, kind: $0.element)) }
@@ -584,6 +609,35 @@ import XCTest
         subject.close()
     }
 
+    func testReplyAddressFollowsTextTypedBeforeItUntilAnEditTouchesIt() async throws {
+        let wire = RoomWire(), subject = makeReader(wire)
+        wire.members = [.object(["member_id": .string("chief"), "handle": .string("chief")])]
+        await subject.open()
+        defer { subject.close() }
+        var answer = RoomFixture.event(1, kind: "message.member").fields!
+        answer["payload"] = .object(["text": .string("Deploy is green."), "thread_id": .string("ops")])
+        let event = try XCTUnwrap(BotRoomEvent(.object(answer)))
+        subject.reply(to: event)
+        subject.draft = "Hi @chief "
+        subject.draft = "Hi @chief ship it"
+        XCTAssertEqual(subject.cancelReply(), NSRange(location: 3, length: 7))
+        XCTAssertEqual(subject.draft, "Hi ship it")
+
+        subject.draft = ""
+        subject.reply(to: event)
+        subject.draft = "@chiefs "
+        subject.cancelReply()
+        XCTAssertEqual(subject.draft, "@chiefs ")
+
+        subject.draft = ""
+        subject.reply(to: event)
+        subject.draft = "Hi @chief "
+        subject.draft = "Hi @chief x@chief user"
+        subject.draft = "Hi @chief user"
+        subject.cancelReply()
+        XCTAssertEqual(subject.draft, "Hi @chief user", "An edit that could have removed the address leaves the rest to the user")
+    }
+
     func testReplyIsOfferedOnlyWhenItCanContinueAThreadOrAddressABot() async throws {
         let wire = RoomWire(), subject = makeReader(wire)
         wire.members = [.object(["member_id": .string("chief"), "handle": .string("chief")])]
@@ -701,7 +755,7 @@ import XCTest
         let original = try XCTUnwrap(BotGroupRoom(RoomFixture.room(latest: 0)))
         let saved = BotRoomReader.SavedDraft(
             text: "@guide Still mine", reply: .init(threadID: "discussion", name: "Guide", quote: "Question"),
-            replyPrefix: "@guide ", pendingShare: "Shared later",
+            replyMention: .init(text: "@guide ", offset: 0), pendingShare: "Shared later",
             uncertainSend: .init(text: "@guide Still mine", threadID: "discussion", room: original),
             authority: "fixture-install", epoch: 1)
         let reader = BotRoomReader(key: key(), connection: connection, room: original,
@@ -736,9 +790,17 @@ import XCTest
         inbox.selection.room = room
         let first = try XCTUnwrap(inbox.roomReader(for: room))
         first.draft = "For the next guide."
+        let editor = UUID()
+        _ = first.showEditor(editor)
+        let caret = ComposerEditorPosition(draft: first.draft, selection: NSRange(location: 4, length: 0),
+                                           focused: true, expanded: false, search: nil)
+        first.remember(caret, editor: editor)
         let another = try XCTUnwrap(inbox.roomKey(second))
         inbox.selection.room = another
         XCTAssertTrue(try XCTUnwrap(inbox.roomReader(for: another)).draft.isEmpty)
+        inbox.selection.room = room
+        XCTAssertEqual(try XCTUnwrap(inbox.roomReader(for: room)).showEditor(UUID()), caret)
+        inbox.selection.room = another
         inbox.selection.open(room: room, draft: "Use a larger map.")
         let resumed = try XCTUnwrap(inbox.roomReader(for: room))
         inbox.adoptRoomDraft(in: resumed)
@@ -751,6 +813,67 @@ import XCTest
         await inbox.open()
         inbox.selection.room = room
         XCTAssertTrue(try XCTUnwrap(inbox.roomReader(for: room)).draft.isEmpty)
+    }
+
+    func testShareToTextWaitsWithTheRoomWhenItClosesBeforeItsReaderTakesIt() async throws {
+        let store = BotConnectionStore(keychain: InMemoryKeychainStore())
+        let room = key()
+        try store.save(connection, server: room.server)
+        let inbox = BotInbox(server: room.server, store: store, historyCache: BotHistoryCache(), makeWire: { _ in RoomWire() })
+        await inbox.open()
+        defer { inbox.close() }
+        inbox.selection.open(room: room, draft: "Shared text")
+        inbox.reconcileRooms([], connectionID: connection.id, isComplete: false)
+        XCTAssertNil(inbox.selection.room)
+        inbox.reconcileRooms([try XCTUnwrap(BotGroupRoom(RoomFixture.room(latest: 0)))], connectionID: connection.id)
+        inbox.selection.room = room
+        XCTAssertEqual(try XCTUnwrap(inbox.roomReader(for: room)).draft, "Shared text")
+    }
+
+    func testAStaleRoomListKeepsAParkedReplyAndRetryFromANewerEpoch() async throws {
+        let store = BotConnectionStore(keychain: InMemoryKeychainStore())
+        let roomKey = key()
+        try store.save(connection, server: roomKey.server)
+        let room = RoomWire(); room.epoch = 2
+        var clients = [RoomWire(), room]
+        let inbox = BotInbox(server: roomKey.server, store: store, historyCache: BotHistoryCache(),
+                             makeWire: { _ in clients.removeFirst() })
+        await inbox.open()
+        defer { inbox.close() }
+        inbox.selection.room = roomKey
+        let reader = try XCTUnwrap(inbox.roomReader(for: roomKey))
+        await reader.open()
+        var message = try XCTUnwrap(RoomFixture.event(1).fields)
+        message["payload"] = .object(["text": .string("Question"), "thread_id": .string("discussion")])
+        reader.reply(to: try XCTUnwrap(BotRoomEvent(.object(message))))
+        reader.draft = "Phone reply"
+        room.loseWrite = true
+        await reader.send()
+        inbox.selection.room = nil
+
+        inbox.reconcileRooms([try XCTUnwrap(BotGroupRoom(RoomFixture.room(latest: 0)))], connectionID: connection.id)
+        inbox.selection.room = roomKey
+        let reopened = try XCTUnwrap(inbox.roomReader(for: roomKey))
+        XCTAssertEqual(reopened.reply?.threadID, "discussion")
+        XCTAssertEqual(reopened.uncertainSend?.text, "Phone reply")
+    }
+
+    func testARoomListReadOvertakenByACreateIsReadAgain() async throws {
+        let store = BotConnectionStore(keychain: InMemoryKeychainStore())
+        try store.save(connection, server: key().server)
+        let wire = RoomWire()
+        let inbox = BotInbox(server: key().server, store: store, historyCache: BotHistoryCache(), makeWire: { _ in wire })
+        defer { inbox.close() }
+        var created = try XCTUnwrap(RoomFixture.room(latest: 0).fields)
+        created["room_id"] = .string("created-room")
+        let createdRoom = try XCTUnwrap(BotGroupRoom(.object(created)))
+        wire.onList = { [connection] in
+            wire.onList = nil
+            wire.listedRooms = [RoomFixture.room(latest: 0), .object(created)]
+            inbox.updateRoom(createdRoom, connectionID: connection.id)
+        }
+        await inbox.open()
+        XCTAssertEqual(Set(inbox.rooms(matching: "").map(\.id)), ["fixture-room", "created-room"])
     }
 
     func testReopeningKeepsLocallyLoadedSearchTargetsBeyondRecentCacheLimit() async throws {
@@ -1181,6 +1304,7 @@ enum RoomFixture {
     var members: [BotJSON]?
     var listedRooms: [BotJSON]?
     var listCalls = 0
+    var onList: (() -> Void)?
     var listFailure: Error?
     var connectFailure: Error?
     var authority = "fixture-install"
@@ -1273,11 +1397,12 @@ enum RoomFixture {
         case "groups.list":
             listCalls += 1
             if let listFailure { throw listFailure }
-            if let listedRooms { return .object(["rooms": .array(listedRooms), "next_offset": .null]) }
             var room = RoomFixture.room(latest: latest).fields!
             room["name"] = .string(roomName)
             if disbanded { room["disbanded_at"] = .number(100) }
-            return .object(["rooms": .array([.object(room)]), "next_offset": .null])
+            let listed = BotJSON.object(["rooms": .array(listedRooms ?? [.object(room)]), "next_offset": .null])
+            onList?()
+            return listed
         case "groups.state":
             stateCalls += 1
             if let failure { throw failure }

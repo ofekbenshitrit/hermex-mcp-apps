@@ -683,10 +683,18 @@ public README through the tunnel, bound to an existing session and Profile,
 returned the original bytes with attachment disposition. Native format playback
 still needs owner testing with returned artifacts.
 
-Imports allow eight files, 25 MB each and 50 MB total
+Imports allow eight files, 25 MB each and 100 MB total
 (`BotAttachmentUpload.prepare`). Images are converted off the main actor to JPEG or PNG
 when they contain transparency, limited to 4096 pixels on the longest edge; PDFs, text,
 audio and common document formats retain their original bytes.
+
+These limits are Hermex's own: Hermes accepts 256 MB per `file.attach` file and 25 MB per
+`/api/chat/image-upload` image, with no count or total cap. The total stays at half of
+`ChatDraftStore`'s 200 MB retained budget so one message cannot evict every other draft's
+attachments, and eviction waits until the composer keeps a staged file or a share lands (#2003). The composer banner names
+each skipped file with its reason (#1972). Skips from one pick accumulate until the next
+pick, a send that includes attachments, or dismiss; a text-only send leaves the banner up
+because those files still weren't sent.
 
 A plain-text paste longer than 3,000 UTF-16 units (Hermes Desktop's limit) stages as a
 `pasted-text.txt` file instead of entering the editor (#1381); a second paste staging at
@@ -786,7 +794,10 @@ the chat's Profile on the `.provisioning` deadline, never the webui's multipart
 `/api/transcribe`. An empty successful transcript is silence: nothing is inserted and
 nothing fails. The host's `{detail}` is the failure Server first falls back on-device
 from. There is no capability probe, because `/api/audio/voice-config` returns provider
-keys.
+keys. Server first also streams the take to `WS /api/audio/transcribe-stream` while
+recording (#1938) and uses its final text when it has any; a host without live STT
+answers the socket with an error, and every failure uploads the recording as before
+(`docs/adr/0031-voice-input.md`).
 
 A bot's chat keeps its draft under the `.bot` key: server + connection UUID + Profile.
 After uploads finish, immediately before prompt submission, the client flushes an
@@ -938,6 +949,22 @@ places sections for this phone only: `BotSectionOrderStore` keeps the placed ids
 Desktop. Placed sections keep their position, the rest follow A–Z after them,
 and ids the roster no longer has are ignored. "Reset to A–Z" forgets the
 placement; removing the connection deletes it.
+
+"Sort By" in the same menus picks how chats sit inside each group (the pinned
+tiles, each section, and the unfiled block): Activity (the default, the attention
+order below) or Manual (#1981). Switching to Manual freezes each group's current
+order, hidden members included, after any order the group already had, so
+Manual → Activity → Manual keeps the user's placement. "Reorder Chats…" (Manual
+only) drags rows within one group; a member the sheet leaves out, such as an
+unrevealed hidden bot, keeps its slot. In Manual a status or a new message
+never moves a row; a chat that first shows in a group (a new bot, or one
+pinned or filed into another section) joins its end and leaves its old group's
+order, and chats arriving in one read join A–Z. A bot the roster no longer
+lists, deleted here or elsewhere, leaves every order. Loading the cached
+roster places nothing by itself; a live roster read, the room list, room pin or
+hide, and switching to Manual (which freezes what is on screen) do. `BotChatOrderStore` keeps the mode and the per-group ids in
+`UserDefaults` keyed like the section order, never sent to Desktop; removing
+the connection, signing out or removing the server deletes it.
 `groups` are executable group rooms, not Desktop organization sections. Their read-only viewer is described below. A
 description of 24 characters or fewer reads as a role chip beside the name when
 the chat has a preview; the activity label is the time today, the weekday within
@@ -984,7 +1011,8 @@ phone's edit dirty until the user explicitly reloads Desktop's latest appearance
 Avatar bytes are a separate `profiles.set_asset` write after that metadata write
 has succeeded. Uploads are normalized to JPEG, capped to the host's 2 MB decoded
 limit, and replacing only the asset updates the in-memory avatar even though the
-look revision does not advance.
+look revision does not advance. Saving or clearing a photo invalidates any older
+inbox fetch for that profile, including an image still being decoded.
 
 Capability pickers edit only rows returned by `profiles.describe`: disabled skill
 names, the enabled toolset pin and configured MCP servers. They do not expose a
@@ -1711,7 +1739,8 @@ session over the list, a Bot Chat through `pendingBotDestination` on the Bots ta
 takes text only, since `groups.send` carries no files: its row is disabled for a share with files,
 and a text share is consumed as the room opens, its text handed over in memory
 (`BotInboxSelection.open(room:draft:)`). The reader consumes that handoff once and appends the text
-to any existing draft. Text that arrives during an unresolved send waits in memory until the draft
+to any existing draft; if the room closes first (an unavailable room driver), the inbox keeps the text
+with the room's draft. Text that arrives during an unresolved send waits in memory until the draft
 can be edited again. Rooms list from the inbox's room list, cached rows included; the sheet opens the inbox if it is idle and closes it on dismiss unless it handed a room to Bots; a Bot Chat pick closes it before the draft move, so the Bots tab opens its own inbox and dismissal can't close that one. The sheet lists what the extension skipped, since Bot Chat and rooms show no share notice. A share queued behind a room pick waits while that room stays open (`sharedRoom`), then turns to Sessions once the user leaves it. In compact layout this clears the Bots selection and parks the draft in the inbox. Cancel or swipe-down releases the share,
 which is offered again on the next foreground. A share stays reserved while the sheet is open, and the extension skips
 content already queued or reserved, so a reservation left by an earlier launch (the app quit or was
@@ -1812,8 +1841,8 @@ other server request) shows "Waiting for you"; `working`, `starting` and
 reaped runtime and unknown values show nothing. The word replaces the row's date
 and sits under a pinned tile's name, tinted like the Sessions list's attention
 states, and never animates. Inside every group (each tile group and each
-section) chats sort waiting, then working, then unread, then newest; rooms rank
-with idle bots. `-32601` hides statuses until the next socket; any other failed
+section) chats sort waiting, then working, then unread, then newest (in Activity;
+Manual keeps the user's order); rooms rank with idle bots. `-32601` hides statuses until the next socket; any other failed
 read shows none rather than old ones, and never drops the socket (the read is
 cancellation-safe and a stall fails only it). The read runs beside the room
 read: the inbox goes live without waiting for it. A dropped socket, a changed
@@ -2397,8 +2426,9 @@ is unresolved, and the reply chip cannot be cancelled. The room keeps one draft 
 Pending log suppression matches the exact server event identity, not the thread,
 so earlier user messages in a continued thread remain visible.
 Pending commands are invalidated before a room closes or backgrounds. While the
-inbox is alive, leaving a room preserves its draft, reply and unconfirmed send in
-memory. Reopening the same room can resume them under the same connection and
+inbox is alive, leaving a room preserves its draft, caret, reply and unconfirmed send in
+memory. A room list older than the room the inbox holds (lower authority epoch or sequence) never
+replaces it, and a list read overtaken by a create or removal is read again. Reopening the same room can resume them under the same connection and
 authority epoch. Only Retry can resubmit an unconfirmed send. Removing a room or
 changing the connection identity clears the corresponding drafts.
 
@@ -2668,17 +2698,61 @@ extension builds the title in the phone's language from `bot_name` and the clear
 `kind`: `<name> · Approval needed`, `· Question` or `· Turn failed`, and the name alone
 for a reply. Without it, or for a kind this build has no label for, the sealed title (the
 plugin's English `<name> · <label>`) stays. On any failure — a null `sealed`, no pairing, a
-wrong key, a tampered blob, running out of time — the banner stays content-free, with only
-`New activity` localized. Format and test vector: `hermex-push`
+wrong key, a tampered blob, running out of time before it opens — the banner stays
+content-free, with only `New activity` localized. Running out of time while donating a bot's
+avatar delivers the opened banner without it. Format and test vector: `hermex-push`
 `plugin/hermex_push_tests/fixtures/sealed_preview.json`.
 
-Target membership is deliberate. The extension compiles `NotificationService.swift` and
-`HermesMobile/Push/PushPreview.swift` and bundles `Localizable.xcstrings`; that shared
-file imports only Foundation, CryptoKit, Security and UserNotifications, and reads the
-push access group with `SecItemCopyMatching` so KeychainAccess is not linked. Its
-entitlement is the push Keychain group alone: no app group, no networking, no SwiftData.
-`PushPreviewKeys` decodes the same Keychain JSON `KeychainPushPairingStore` writes, so a
-rename of `installKey` or `previewKey` in `PushPairing` breaks previews.
+Target membership is deliberate. The extension compiles `NotificationService.swift`,
+`HermesMobile/Push/PushPreview.swift` and `HermesMobile/Push/PushSender.swift` and bundles
+`Localizable.xcstrings`; the shared files import only Foundation, CryptoKit, Security,
+UserNotifications and Intents, and read the push access group with `SecItemCopyMatching`
+so KeychainAccess is not linked. Its entitlements are the push Keychain group and the app
+group, which it only reads avatars from: no networking, no SwiftData.
+`PushPreviewKeys` decodes the same Keychain JSON `KeychainPushPairingStore` writes, and
+takes the server from the item's `push_pairing::<server URL>` account, so a rename of
+`installKey` or `previewKey` in `PushPairing`, or of that key, breaks previews or avatars.
+
+A bot's banner shows the bot's avatar in place of the app icon, as a communication
+notification (#957). While a paired server's Bots inbox loads its roster and avatars,
+`PushAvatarPublisher` renders each bot's photo, or its drawn face on a dark tile, to one
+PNG under `NotificationAvatars/` in the app group, named by digests of the server URL and
+the Profile plus the pairing generation. At launch the app assigns a fresh UUID to
+each older pairing without a generation. Until that write succeeds the extension
+can still open the preview, but skips that pairing for avatar lookup.
+The extension opens only the exact path for the current pairing.
+A new pairing cannot pick up a file left by an older one. A freshly fetched photo
+replaces the file atomically, even at an unchanged look revision. A failed write
+preserves the last image at that path. Enabling or copying a pairing republishes
+the loaded inbox for that URL if its connection still matches the saved one.
+The publisher holds the inbox weakly. Without a loaded inbox, banners stay plain
+until the inbox publishes. A chat that sees a newer photo revision asks the live
+inbox on that connection to refresh its roster before publishing.
+The inbox drops obsolete photos when a roster removes a bot, clears an asset or
+changes its look revision. Chat and inbox refreshes share the result for a given
+revision. A superseded roster read or a failed fetch leaves the refresh pending
+for the next roster update. Session activity alone otherwise skips this work.
+If another client replaces a photo without changing its nonempty look revision
+or asset flag, reopening the inbox reuses the in-memory image. The inbox fetches
+the new image after a revision change or after the cache is cleared, for example
+on app restart. Unpairing or forgetting a server requests removal of its files
+before asking iOS to delete that server's donations.
+If the original file or Keychain pairing disappears or changes during donation,
+the extension requests deletion of the late interaction and delivers the ordinary
+opened banner.
+After it opens the preview, the extension looks for the sealed Profile's avatar
+(`default` for the default's `""`) only under URLs sharing the install key and preview
+key that opened the payload. If those records lack a relay URL or disagree about
+the relay, the opened banner stays plain. For a `bot` source with `bot_name` and a file (`webui` and
+`other` banners carry `bot_name` too and stay plain), it donates an incoming
+`INSendMessageIntent` from that bot and delivers `content.updating(from:)`; anything
+else, a failed donation included, delivers the opened banner as before. iOS titles a
+communication banner with the sender's name and drops its subtitle, so the sender is
+named with the banner's title (`<name> · Approval needed`) and the subtitle becomes the
+body's first line. The intent carries no message text, the relay's `thread-id` as the
+conversation, and the server's digest as the donation group. The app target has the Communication Notifications
+entitlement, and both targets declare `INSendMessageIntent` in `NSUserActivityTypes`.
+Communication notifications break through a scheduled notification summary by default.
 
 The Profile exists only inside the ciphertext, so the extension writes it back to
 `userInfo["hermex_profile"]` (a named Profile only: the default's `""` stays out).

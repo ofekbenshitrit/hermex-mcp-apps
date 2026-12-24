@@ -303,6 +303,7 @@ struct ChatView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.hermesUpdateSignIn) private var updateHermesSignIn
     @Environment(\.openBotScreen) private var openBotScreen
+    @Environment(\.openNotificationSettings) private var openNotificationSettings
     @AppStorage(AppHaptics.isEnabledKey) private var isHapticsEnabled = true
     @AppStorage(AppHaptics.streamingPulseIsEnabledKey) private var isStreamingPulseEnabled = false
     @AppStorage(SessionChatPreferences.dismissKeyboardKey) private var dismissKeyboardAfterSend = false
@@ -329,16 +330,19 @@ struct ChatView: View {
     let isHermesSession: Bool
     let hermesParentKey: String?
     let hermesRowWorkspace: String?
+    private let hermesPreview: String?
     let isCronRun: Bool
     let onReplaceHermesSession: ((HermesSessionChat) -> Void)?
     private let waitingShortcut: WaitingShortcutText?
     private let hermesTranscriber: ComposerTranscriber?
+    private let hermesLiveTranscriber: ComposerLiveTranscriber?
     private let hermesSessionChatID: String?
     private let hermesSessionChat: HermesSessionChat?
     let onOpenHermesSessions: ((HermesSessionListEntry) -> Void)?
     private var onReturnToSessionSearch: (() -> Void)?
 
     @State private var draftMessage = ""
+    @State private var reconnectAttempt: Task<Void, Never>?
     @State private var draftQuotes: [ComposerQuote] = []
     @State private var composerHidesStop = false
     @State private var isReconcilingAttachmentDraft = false
@@ -484,9 +488,12 @@ struct ChatView: View {
         hermesSessionChat = hermesSession
         hermesParentKey = hermesSession?.parentKey
         hermesRowWorkspace = hermesSession?.workspace
+        let preview = hermesSession?.preview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        hermesPreview = preview.isEmpty ? nil : preview
         isCronRun = hermesSession?.isCronRun == true
         self.onReplaceHermesSession = onReplaceHermesSession
         hermesTranscriber = hermesSession.map { HermesTranscription.transcriber(for: $0) }
+        hermesLiveTranscriber = hermesSession.map { HermesTranscription.liveTranscriber(for: $0) }
         self.onOpenHermesSessions = onOpenHermesSessions
         self.waitingShortcut = waitingShortcut
         _draftMessage = State(initialValue: initialDraft)
@@ -663,9 +670,7 @@ struct ChatView: View {
                 composerHeight = height
                 rememberRestingComposerHeight(height, isResting: isResting)
             },
-            onPhotoMediaSelected: { media in
-                Task { await handlePhotoSelection(media) }
-            },
+            onPhotoMediaSelected: { viewModel.uploadPhotos($0) },
             onFileURLsSelected: { urls in
                 Task { await handleSelectedFileURLs(urls) }
             },
@@ -769,6 +774,7 @@ struct ChatView: View {
             uploadsAttachmentsOnSend: isHermesSession,
             onCancelAttachmentUpload: viewModel.isSendingAttachments ? { viewModel.cancelAttachmentUpload() } : nil,
             hermesTranscriber: hermesTranscriber,
+            hermesLiveTranscriber: hermesLiveTranscriber,
             editorPosition: didHydrateDraft ? continuity.editorPosition(for: viewID) : nil
         )
         .environment(\.layoutDirection, chatLayoutDirection)
@@ -1030,11 +1036,18 @@ struct ChatView: View {
 
             ZStack(alignment: .bottom) {
                 VStack(spacing: 0) {
-                    if viewModel.showsOfflineCache {
-                        ChatOfflineCacheBanner()
+                    if viewModel.composerIsOffline || viewModel.isHermesReconnecting {
+                        OfflineBanner(cached: viewModel.showsOfflineCache, isReconnecting: reconnectAttempt != nil,
+                                      reconnect: viewModel.hermesNeedsSignIn ? nil : reconnectNow)
                     }
 
                     listenPlaybackBar
+
+                    if let offer = pendingNotificationOffer {
+                        NotificationOfferRow(offer: offer, turnOn: { acceptNotificationOffer(offer) },
+                                             dismiss: { setNotificationOffer(nil) })
+                            .frame(maxWidth: composerMaximumWidth)
+                    }
 
                     messageContent
                         .environment(\.layoutDirection, chatLayoutDirection)
@@ -1142,6 +1155,8 @@ struct ChatView: View {
             }
             .onDisappear {
                 isOnScreen = false
+                reconnectAttempt?.cancel()
+                reconnectAttempt = nil
                 followScrollGeneration += 1
                 watchedRunIDs = []
                 ScreenShortcut.shared.withdraw(viewID)
@@ -1503,7 +1518,6 @@ struct ChatView: View {
                     onConfirm: confirmClearConversation
                 )
             )
-            .notificationOfferAlert($pendingNotificationOffer)
             .modifier(HermesModelConfirmationModifier(
                 controls: viewModel.hermesSettings?.controls,
                 isActive: { !viewModel.modelSelector.isPresented }
@@ -2876,7 +2890,16 @@ struct ChatView: View {
     }
 
     private var displayTitle: String {
-        viewModel.displayTitle
+        let title = viewModel.displayTitle
+        guard title == String(localized: "Untitled Session"), session.title != title else { return title }
+        if let hermesPreview { return hermesPreview }
+        if showsNewChatControls { return String(localized: "New Chat") }
+        guard !viewModel.hasOlderMessages, !viewModel.isViewingCachedData,
+              let content = displayedTranscriptMessages.lazy.map(\.message)
+                .first(where: { $0.role == "user" && !$0.isSteerMessage })?.content,
+              let line = MessageAttachment.contentWithoutAttachedFilesMarker(in: content)
+                .split(maxSplits: 1, whereSeparator: \.isNewline).first else { return title }
+        return String(line.prefix(90))
     }
 
     private var agentName: String {
@@ -3146,7 +3169,7 @@ struct ChatView: View {
 
     private func sendDraftMessage(behavior: StreamingSendBehavior?) async {
         chatFind.close()
-        guard !attachmentSendInProgress else { return }
+        guard !attachmentSendInProgress, !viewModel.isUploadingAttachment else { return }
         viewModel.clearSteerFailure()
         let submittedContent = ComposerDraftContent(text: draftMessage, quotes: draftQuotes)
         let submittedDraft = submittedContent.text
@@ -3368,7 +3391,19 @@ struct ChatView: View {
         guard isOnScreen else { return }
         Task {
             guard let offer = await NotificationOffer.claim(server: server, isCurrent: { isOnScreen }) else { return }
-            pendingNotificationOffer = offer
+            setNotificationOffer(offer)
+        }
+    }
+
+    private func setNotificationOffer(_ offer: NotificationOffer.Offer?) {
+        withAnimation(ChatMotion.quickState(reduceMotion: reduceMotion)) { pendingNotificationOffer = offer }
+    }
+
+    private func acceptNotificationOffer(_ offer: NotificationOffer.Offer) {
+        setNotificationOffer(nil)
+        switch offer {
+        case .localAlerts: Task { _ = await ResponseCompletionNotificationService.enable() }
+        case .push: openNotificationSettings()
         }
     }
 
@@ -3829,6 +3864,7 @@ struct ChatView: View {
         }
 
         didUploadInitialAttachments = true
+        viewModel.setUploadAttachmentError(nil)
         for attachment in initialAttachments {
             await viewModel.uploadAttachment(
                 data: attachment.data,
@@ -3849,17 +3885,6 @@ struct ChatView: View {
         return imageExtensions.contains(fileExtension) ? attachment.data : nil
     }
 
-    private func handlePhotoSelection(_ media: [HermexPickedMedia]) async {
-        for item in media {
-            guard !Task.isCancelled else { return }
-            await viewModel.uploadAttachment(
-                data: item.data,
-                filename: item.filename,
-                previewData: item.data
-            )
-        }
-    }
-
     private func handleSelectedFileURLs(_ urls: [URL]) async {
         let fileURLs = urls.filter(\.isFileURL)
 
@@ -3868,12 +3893,13 @@ struct ChatView: View {
             return
         }
 
+        viewModel.setUploadAttachmentError(nil)
         for url in fileURLs {
             do {
                 let file = try loadPastedFile(from: url, suggestedName: nil)
                 await viewModel.uploadAttachment(data: file.data, filename: file.filename)
             } catch {
-                viewModel.setUploadAttachmentError(error.localizedDescription)
+                viewModel.reportAttachmentError(error, filename: url.lastPathComponent)
             }
         }
     }
@@ -3888,12 +3914,13 @@ struct ChatView: View {
             return
         }
 
+        viewModel.setUploadAttachmentError(nil)
         for provider in fileProviders {
             do {
                 let file = try await loadPastedFile(from: provider)
                 await viewModel.uploadAttachment(data: file.data, filename: file.filename)
             } catch {
-                viewModel.setUploadAttachmentError(error.localizedDescription)
+                viewModel.reportAttachmentError(error, filename: provider.suggestedName ?? String(localized: "Selected file"))
             }
         }
     }
@@ -3908,12 +3935,13 @@ struct ChatView: View {
             return
         }
 
+        viewModel.setUploadAttachmentError(nil)
         for provider in imageProviders {
             do {
                 let image = try await loadPastedImage(from: provider)
                 await viewModel.uploadAttachment(data: image.data, filename: image.filename, previewData: image.data)
             } catch {
-                viewModel.setUploadAttachmentError(error.localizedDescription)
+                viewModel.reportAttachmentError(error, filename: provider.suggestedName ?? String(localized: "Selected file"))
             }
         }
     }
@@ -3924,6 +3952,7 @@ struct ChatView: View {
             return
         }
 
+        viewModel.setUploadAttachmentError(nil)
         for image in images {
             guard let data = image.jpegData(compressionQuality: 0.92) ?? image.pngData() else {
                 viewModel.setUploadAttachmentError(String(localized: "Could not read the pasted image."))
@@ -3967,12 +3996,13 @@ struct ChatView: View {
             return
         }
 
+        viewModel.setUploadAttachmentError(nil)
         for url in fileURLs {
             do {
                 let file = try loadPastedFile(from: url, suggestedName: nil)
                 await viewModel.uploadAttachment(data: file.data, filename: file.filename)
             } catch {
-                viewModel.setUploadAttachmentError(error.localizedDescription)
+                viewModel.reportAttachmentError(error, filename: url.lastPathComponent)
             }
         }
     }
@@ -4000,9 +4030,8 @@ struct ChatView: View {
         else {
             return
         }
-        if isHermesSession { throw BotAttachmentFailure.limit }
-
         let filename = url.lastPathComponent.isEmpty ? String(localized: "Selected file") : url.lastPathComponent
+        if isHermesSession { throw SkippedBotAttachment(name: filename, reason: .fileTooLarge) }
         throw PastedFileError.fileTooLarge(filename: filename)
     }
 
@@ -4069,6 +4098,8 @@ struct ChatView: View {
 
         switch phase {
         case .background:
+            reconnectAttempt?.cancel()
+            reconnectAttempt = nil
             if isHermesSession {
                 viewModel.suspendStreamForBackground()
             } else if viewModel.activeStreamID != nil {
@@ -4090,6 +4121,23 @@ struct ChatView: View {
             break
         @unknown default:
             break
+        }
+    }
+
+    private func reconnectNow() {
+        guard reconnectAttempt == nil else { return }
+        reconnectAttempt = Task {
+            guard !Task.isCancelled else { return }
+            if viewModel.isHermesReconnecting {
+                await viewModel.networkPathDidChange(modelContext: modelContext)
+            } else {
+                await viewModel.loadMessages(modelContext: modelContext)
+                guard !Task.isCancelled else { return }
+                await viewModel.reconnectStreamIfNeeded(modelContext: modelContext)
+            }
+            guard !Task.isCancelled else { return }
+            reconnectAttempt = nil
+            if let lastError = viewModel.lastError { onAPIError(lastError) }
         }
     }
 

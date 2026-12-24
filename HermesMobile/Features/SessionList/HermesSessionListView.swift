@@ -60,6 +60,7 @@ struct HermesSessionListView: View {
     @State private var actionToast = ActionToastState()
     @FocusState private var isSearchFieldFocused: Bool
     @State private var searchRequests = 0
+    @State private var carriesSidebarSearch = false
     @State private var searchRetry = 0
     @State private var draftRows: Set<ChatDraftStore.DraftRow> = []
     @State private var wasBackgrounded = false
@@ -235,6 +236,22 @@ struct HermesSessionListView: View {
         .background(Color(.appCanvas))
         .modifier(chrome)
         .modifier(HomeHeaderScroll(requests: searchRequests))
+        .preserveNavigationOnResize(while: holdsSearch)
+        .onChange(of: home?.isSidebar) { _, isSidebar in
+            let editingSearch = usesSplit && isSearchExpanded && isSearchFieldFocused
+            carriesSidebarSearch = editingSearch && isSidebar == false
+            if editingSearch {
+                isSearchFieldFocused = false
+                searchRequests += 1
+            }
+        }
+        .onChange(of: searchRequests) {
+            if isSearchExpanded { isSearchFieldFocused = true }
+        }
+        .onChange(of: covers.detailIdentity) {
+            carriesSidebarSearch = false
+            isSearchFieldFocused = false
+        }
     }
 
     var body: some View {
@@ -371,7 +388,6 @@ struct HermesSessionListView: View {
         }
         .task(id: DraftRead(connection: entry.connection.id, showsDrafts: statusFilter == .draft,
                             revision: ChatDraftStore.shared.sessionDraftRevision)) {
-            guard statusFilter == .draft else { return }
             let rows = await ChatDraftStore.shared.hermesSessionDraftKeys(server: entry.server, connectionID: entry.connection.id)
             if !Task.isCancelled, draftRows != rows { draftRows = rows }
         }
@@ -489,7 +505,13 @@ struct HermesSessionListView: View {
         covers.selectedSessionID
     }
 
+    private var holdsSearch: Bool {
+        home != nil && isSearchExpanded && (isSearchFieldFocused || carriesSidebarSearch)
+    }
+
     private func prepareRootSelection() {
+        carriesSidebarSearch = false
+        isSearchFieldFocused = false
         pendingUsage = nil
         if usesSplit { covers.bringForward() }
     }
@@ -497,7 +519,8 @@ struct HermesSessionListView: View {
     @ViewBuilder private var navigationSurface: some View {
         if usesSplit {
             SessionSplitView(rootRevision: covers.detailIdentity.hashValue, offersHideSidebar: home?.isSidebar == true,
-                             sidebarRequests: searchRequests, search: covers.chat == nil ? nil : covers.chatContinuity.find,
+                             sidebarRequests: searchRequests, sidebarHasFocus: holdsSearch,
+                             search: covers.chat == nil ? nil : covers.chatContinuity.find,
                              onCompactBack: {
                 if home?.isSidebar == false { covers.bringForward() }
             }) {
@@ -607,13 +630,15 @@ struct HermesSessionListView: View {
         } else if covers.showingArchived, let profile {
             ArchivedSessionsView(server: entry.server, hermes: .saved(entry.connection, server: entry.server, profile: profile))
         } else {
-            ContentUnavailableView {
-                Label("Select a Chat", systemImage: "bubble.left.and.bubble.right")
-            } actions: {
-                Button("New Chat", action: openNewSession)
-                    .buttonStyle(.appProminent)
-                    .disabled(!canOpenNewSession || !viewModel.isHermesLive)
-            }
+            let groups = scheduledSessionGroups
+            let needsYou = viewModel.attentionStatesAreStale ? nil : groups.needsYou.first
+            SessionStartView(
+                suggestion: needsYou ?? groups.ordinary.first { $0.archived != true },
+                needsAttention: needsYou != nil,
+                allowsNewChat: canOpenNewSession && viewModel.isHermesLive,
+                create: openNewSession,
+                open: actions.open
+            )
         }
     }
 
@@ -679,6 +704,7 @@ struct HermesSessionListView: View {
     }
 
     private func closeSearch() {
+        carriesSidebarSearch = false
         searchText = ""
         isSearchFieldFocused = false
         withAnimation(SessionListMotion.searchChromeAnimation(reduceMotion: reduceMotion)) { isSearchExpanded = false }
@@ -907,7 +933,6 @@ struct HermesSessionListView: View {
                 }
                 guard let listed = profile ?? session.profile,
                       let opened = session.hermesChat(on: entry.server, connection: entry.connection, listedIn: listed) else { return }
-                isSearchFieldFocused = false
                 viewModel.beginViewing(session)
                 prepareRootSelection()
                 covers.chat = opened
@@ -938,7 +963,8 @@ struct HermesSessionListView: View {
                     }
                 }
             },
-            addServer: home?.avatar.addServer
+            addServer: home?.avatar.addServer,
+            hasDraft: { viewModel.hasDraft(for: $0, in: draftRows) }
         )
     }
 
@@ -1268,7 +1294,7 @@ struct HermesShareFailure {
         self.share = share
         switch error {
         case BotAttachmentFailure.limit, ChatDraftStorageError.attachmentLimit:
-            reason = String(localized: "You can attach up to 8 files per message, 25 MB each and 50 MB total. Share fewer or smaller files and try again.")
+            reason = String(localized: "You can attach up to 8 files per message, 25 MB each and 100 MB total. Share fewer or smaller files and try again.")
         case BotAttachmentFailure.unreadable:
             reason = String(localized: "One of the files couldn’t be read.")
         default:
@@ -1691,7 +1717,8 @@ extension SessionSummary {
         hermesTarget(listedIn: profile).map {
             HermesSessionChat(server: server, connection: connection, target: $0, parentKey: parentSessionId,
                               botChatRoot: hermes?.botChatRoot, lineageRoot: hermes?.lineageRoot,
-                              title: MessageAttachment.hermesTitle(title), workspace: workspace, model: model)
+                              title: MessageAttachment.hermesTitle(title), preview: hermes?.preview,
+                              workspace: workspace, model: model)
         }
     }
 

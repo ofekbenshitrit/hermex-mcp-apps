@@ -30,6 +30,7 @@ import SwiftUI
     @State private var filing: BotProfile?
     @State private var newSectionName = ""
     @State private var showingSectionOrder = false
+    @State private var showingChatOrder = false
     @State private var searchedRoom: BotRoomKey?
     @State private var searchedSequence: Int?
     @State private var hasSettled = false
@@ -116,7 +117,33 @@ import SwiftUI
         else if let key = inbox.selection.room, let reader = inbox.roomReader(for: key) {
             roomDetail(reader)
         } else {
-            ContentUnavailableView("Select a Bot", systemImage: "bubble.left.and.bubble.right")
+            HomeStartLayout { isShort in
+                if inbox.connection == nil {
+                    HermexChatMark().frame(maxHeight: isShort ? 84 : 160)
+                    HomeStartButton(title: "Connect", systemImage: "link") { showingSetup = true }
+                } else if let chat = inbox.suggestedChat {
+                    Button { open(chat) } label: {
+                        BotInboxChatLabel(chat: chat, inbox: inbox, disclosure: true)
+                            .padding(2)
+                            .background(Color(.appSurface), in: .rect(cornerRadius: 18))
+                            .contentShape(.rect(cornerRadius: 18))
+                    }
+                    .buttonStyle(.plain)
+                    if inbox.link == .live {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 10) { creationButtons }.fixedSize(horizontal: true, vertical: false)
+                            VStack(spacing: 10) { creationButtons }
+                        }
+                        .buttonStyle(ChatDecisionButtonStyle(emphasis: .secondary))
+                    }
+                } else if let message = inbox.errorMessage ?? inbox.routeAdvice {
+                    recovery(message)
+                } else if inbox.link == .live {
+                    emptyInbox
+                } else {
+                    HermexChatMark().frame(maxHeight: isShort ? 84 : 160)
+                }
+            }
         }
     }
 
@@ -232,7 +259,7 @@ import SwiftUI
 
     private var emptyInbox: some View {
         VStack(spacing: 16) {
-            if inbox.hiddenCount > 0 {
+            if inbox.hiddenCount > 0, !inbox.showsHidden {
                 Button("Show hidden (\(inbox.hiddenCount))", systemImage: "eye") { inbox.showsHidden = true }
             } else {
                 BotAvatarMarkView(name: "Hermes", appearance: BotProfileAppearance(look: [:], fallbackTitle: "Hermes"), size: 72)
@@ -272,7 +299,7 @@ import SwiftUI
         if let home {
             SessionsHeader(logoColor: HeaderLogoColor.color(for: headerLogoColorHex), avatar: home.avatar,
                            searchLabel: "Search bots and messages", isSearchDisabled: inbox.connection == nil,
-                           connection: inbox.homeConnection, reconnectNow: inbox.reconnectNow,
+                           connection: inbox.homeConnection, reconnectNow: inbox.reconnectNow, compact: true,
                            openSearch: { showingSearch = true })
                 .sessionsTopChromeListRow()
         }
@@ -297,9 +324,12 @@ import SwiftUI
     private var newChatMenu: some View {
         Menu {
             creationButtons
-            if home == nil && inbox.reorderableSectionNames.count >= 2 {
+            if home == nil {
                 Divider()
-                Button("Reorder Sections…", systemImage: "arrow.up.arrow.down") { showingSectionOrder = true }
+                sortControls
+                if inbox.reorderableSectionNames.count >= 2 {
+                    Button("Reorder Sections…", systemImage: "arrow.up.arrow.down") { showingSectionOrder = true }
+                }
             }
         } label: { Label("New chat", systemImage: home == nil ? "plus" : "square.and.pencil") }
         .disabled(inbox.link != .live)
@@ -313,10 +343,23 @@ import SwiftUI
             .disabled(inbox.hiddenCount == 0 && !inbox.showsHidden)
             Button("Reorder Sections…", systemImage: "arrow.up.arrow.down") { showingSectionOrder = true }
                 .disabled(inbox.reorderableSectionNames.count < 2)
+            sortControls
         } label: {
             Label("Filter", systemImage: "line.3.horizontal.decrease")
         }
         .disabled(inbox.connection == nil)
+    }
+
+    @ViewBuilder private var sortControls: some View {
+        Picker(selection: Binding(get: { inbox.chatOrder.sort }, set: { inbox.setChatSort($0) })) {
+            Text("Activity").tag(BotChatOrder.Sort.activity)
+            Text("Manual").tag(BotChatOrder.Sort.manual)
+        } label: {
+            Label("Sort By", systemImage: "arrow.up.arrow.down.circle")
+        }
+        .pickerStyle(.menu)
+        Button("Reorder Chats…", systemImage: "line.3.horizontal") { showingChatOrder = true }
+            .disabled(inbox.chatOrder.sort != .manual)
     }
 
     private func openPendingDestination() {
@@ -696,11 +739,14 @@ extension BotsInboxView {
                 roomCreator?.suspend(); roomCreator = nil; createdRoom = nil
                 deleting = nil
                 renamingRoom = nil; disbanding = nil; filing = nil
-                showingSectionOrder = false
+                showingSectionOrder = false; showingChatOrder = false
                 screenTarget = nil; hostLacksScreen = false
             }
             .sheet(isPresented: $showingSectionOrder) {
                 BotSectionOrderView(inbox: inbox).preserveNavigationOnResize()
+            }
+            .sheet(isPresented: $showingChatOrder) {
+                BotChatOrderView(inbox: inbox).preserveNavigationOnResize()
             }
             .sheet(isPresented: $showingSetup, onDismiss: { updatingSignIn = false; revision = UUID() }) {
                 NavigationStack {
@@ -821,6 +867,59 @@ private struct BotSectionOrderView: View {
     }
 }
 
+private struct BotChatOrderView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 28
+    let inbox: BotInbox
+
+    var body: some View {
+        let pinned = inbox.pinned
+        let sections = inbox.sections
+        let headed = !pinned.isEmpty || sections.contains { $0.name != nil }
+        NavigationStack {
+            AppList {
+                if !pinned.isEmpty {
+                    Section("Pinned") { rows(pinned, in: BotInbox.pinnedGroup) }
+                }
+                ForEach(sections) { section in
+                    if headed {
+                        Section {
+                            rows(section.chats, in: section.id)
+                        } header: {
+                            if let name = section.name { Text(verbatim: name) } else { Text("Other chats") }
+                        }
+                    } else {
+                        Section { rows(section.chats, in: section.id) }
+                    }
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .themedPageBackground()
+            .navigationTitle("Reorder Chats")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .onChange(of: inbox.chatOrder.sort) { if inbox.chatOrder.sort != .manual { dismiss() } }
+    }
+
+    private func rows(_ chats: [BotInbox.ChatRow], in group: String) -> some View {
+        ForEach(chats) { chat in
+            Label {
+                Text(verbatim: chat.name).lineLimit(1)
+            } icon: {
+                BotInboxAvatar(chat: chat, inbox: inbox, size: avatarSize)
+            }
+        }
+        .onMove { from, to in
+            var ids = chats.map(\.id)
+            ids.move(fromOffsets: from, toOffset: to)
+            inbox.placeChats(ids, in: group)
+        }
+    }
+}
+
 private enum BotCreationIntent: Identifiable {
     case new, duplicate(BotProfile)
     var id: String { source?.id ?? "" }
@@ -861,6 +960,7 @@ struct BotInboxChatLabel: View {
     let inbox: BotInbox
     var pinned = false
     var selected = false
+    var disclosure = false
 
     private var profile: BotProfile? {
         if case .bot(let profile) = chat { return profile }
@@ -926,6 +1026,12 @@ struct BotInboxChatLabel: View {
                     if unread {
                         Circle().fill(Color.accentColor).frame(width: 10, height: 10)
                             .accessibilityLabel("Unread")
+                    }
+                    if disclosure {
+                        Image(systemName: "chevron.forward")
+                            .font(AppFont.footnote(weight: .semibold))
+                            .foregroundStyle(.appSecondary)
+                            .accessibilityHidden(true)
                     }
                 }
                 .padding(.horizontal, 10).padding(.vertical, 12)
