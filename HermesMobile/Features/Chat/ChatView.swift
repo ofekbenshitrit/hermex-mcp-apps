@@ -334,6 +334,7 @@ struct ChatView: View {
     private let waitingShortcut: WaitingShortcutText?
     private let hermesTranscriber: ComposerTranscriber?
     private let hermesSessionChatID: String?
+    private let hermesSessionChat: HermesSessionChat?
     let onOpenHermesSessions: ((HermesSessionListEntry) -> Void)?
     private var onReturnToSessionSearch: (() -> Void)?
 
@@ -480,6 +481,7 @@ struct ChatView: View {
         self.onConversationStarted = onConversationStarted
         isHermesSession = hermesSession != nil
         hermesSessionChatID = hermesSession?.id.uuidString
+        hermesSessionChat = hermesSession
         hermesParentKey = hermesSession?.parentKey
         hermesRowWorkspace = hermesSession?.workspace
         isCronRun = hermesSession?.isCronRun == true
@@ -1260,7 +1262,6 @@ struct ChatView: View {
             }
             .navigationDestination(item: $pushedHermesSession) { chat in
                 ChatView(hermesSession: chat, onReplace: { pushedHermesSession = $0 }, onOpenSessions: onOpenHermesSessions)
-                    .mcpAppHermesBackend(connection: chat.connection, server: chat.server)
                     .modifier(SessionScreenModifier(chat: chat))
                     .id(chat.id)
                     .preserveNavigationOnResize()
@@ -1444,6 +1445,7 @@ struct ChatView: View {
 
     var body: some View {
         chatWithFind
+            .mcpAppHermesBackend(connection: hermesSessionChat?.connection, server: hermesSessionChat?.server ?? server)
             .alert(
                 "Discard Later Messages?",
                 isPresented: $showEditDiscardConfirmation

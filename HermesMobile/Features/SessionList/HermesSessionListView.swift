@@ -524,7 +524,6 @@ struct HermesSessionListView: View {
                 if !opened.query.isEmpty && home != nil { isSearchExpanded = true }
             }, onDraftKeyChange: identifyChat(chat), waitingShortcut: shortcutReview.waiting(in: chat.id),
             continuity: covers.chatContinuity)
-            .mcpAppHermesBackend(connection: chat.connection, server: chat.server)
             .modifier(SessionScreenModifier(chat: chat))
             .id(chat.id)
             .overlay(alignment: .top) {
@@ -584,7 +583,6 @@ struct HermesSessionListView: View {
                 if !opened.query.isEmpty { isSearchExpanded = true }
             }, onDraftKeyChange: identifyChat(chat), waitingShortcut: shortcutReview.waiting(in: chat.id),
             onReturnToSessionSearch: openSearch, continuity: covers.chatContinuity)
-            .mcpAppHermesBackend(connection: chat.connection, server: chat.server)
             .modifier(SessionScreenModifier(chat: chat))
             .id(chat.id)
             .overlay(alignment: .top) {

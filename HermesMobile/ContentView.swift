@@ -605,7 +605,6 @@ struct HermesServerHome: View {
                 .id(tab)
             }
         }
-        .mcpAppHermesBackend(connection: sessions?.entry.connection, server: server)
         .environment(\.homePresentationIDs, $activePresentations)
         .environment(\.homeSplitOverride, usesSplit)
         .onChange(of: activePresentations.isEmpty) {

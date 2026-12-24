@@ -415,7 +415,6 @@ import SwiftUI
                 if usesSplit || home == nil { inbox.selection.profile = nil }
                 home?.tab.wrappedValue = .sessions
             }, continuity: inbox.selection.chatContinuity)
-            .mcpAppHermesBackend(connection: connection, server: server)
             .modifier(HermesUpdateSignInModifier { inbox.noteRejectedSignIn(connection); inbox.selection.profile = nil; updateSignIn() })
             .id(ChatIdentity(profile: profile.id, connection: connection.id, continuity: ObjectIdentifier(inbox.selection.chatContinuity)))
             .onAppear { inbox.markSeen(profile); UsageReports.shared.record(.bots) }

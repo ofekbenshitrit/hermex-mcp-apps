@@ -40,7 +40,6 @@ struct ArchivedSessionsView: View {
             }
             .navigationDestination(item: $openedHermesChat) { chat in
                 ChatView(hermesSession: chat)
-                    .mcpAppHermesBackend(connection: chat.connection, server: chat.server)
                     .modifier(SessionScreenModifier(chat: chat))
                     .id(chat.id)
                     .preserveNavigationOnResize()

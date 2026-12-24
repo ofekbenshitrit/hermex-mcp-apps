@@ -49,6 +49,11 @@ Recommended branching strategy (confirm before creating branches):
 | --- | --- | --- |
 | `AGENTS.md` | Added the fork notice at the end, pointing to this document and listing the fork rules | Very low |
 | `HermesMobile.xcodeproj/project.pbxproj` | Registers the `MCPApps` sources (app target) and the two MCP Apps test files (test target). Classic project file entries, so later upstream project edits can conflict | Medium |
+| `HermesMobile/Features/Chat/ChatView.swift` | Stores the `HermesSessionChat` it was handed and installs the MCP Apps backend once in its own `body`, so no screen has to decorate a `ChatView` call site | Low — the install is one line in `body`; the rest of the file is upstream's |
+| `HermesMobile/ContentView.swift`, `Features/Bots/BotsInboxView.swift`, `Features/SessionList/HermesSessionListView.swift`, `Features/Settings/ArchivedSessionsView.swift` | No fork delta left: their `ChatView` call sites are byte-for-byte upstream again now that the backend installs itself | None |
+| `HermesMobile/Config/AppTheme.swift`, `Features/Chat/MessageBubbleView.swift`, `docs/adr/0053-right-to-left-chat-layout.md` | Per-message writing direction (`ChatTranscriptDisplaySettings.messageLayoutDirection`), applied inside the message subtree | Low |
+| `Features/Onboarding/OnboardingWelcomePage.swift`, `Features/Onboarding/OnboardingComponents.swift` | Kuro icon hero on the welcome page, plus the `Color.onboardingKuro` token it uses | Low |
+| `Config/BranchTestFlight.xcconfig`, `Features/Settings/AppIconSettingsSection.swift`, `Config/AppIconChoice.swift`, `HermesMobileApp.swift`, `Resources/Localizable.xcstrings`, `Resources/AppIcon.icon/`, `Assets.xcassets/HermesAppIcon.imageset/` | Kuro app identity: display name, default icon choice, and the string-catalog key for it | Medium for the catalogs — commit new keys only |
 
 *(Update this table whenever an existing upstream file is modified.)*
 

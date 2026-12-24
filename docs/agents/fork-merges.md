@@ -47,6 +47,8 @@ composer.modifier(ForkComposerLayout())
 
 Reordering stacks inside `ChatView.swift` is the edit that has to be replayed after almost every upstream merge.
 
+The MCP Apps backend follows the same rule: it installs itself once inside `ChatView` (which already holds the session it was handed), so no screen decorates a `ChatView` call site. Attaching it from the outside turned every upstream rewrite of those call sites — a new parameter, a reformatted modifier chain — into a conflict.
+
 ## Strings and comments
 
 A new user-facing string is a catalog edit. Add only the new keys, in the catalog's existing shape (`docs/agents/i18n.md`). Reformatting `Localizable.xcstrings` conflicts even when the words did not change.
