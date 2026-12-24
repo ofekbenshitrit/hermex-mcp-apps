@@ -268,6 +268,20 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertNil(PushEnvironment.current(bundle: TestBundle(values: [:])))
     }
 
+    func testForkBundleIdentifierResolvesAndAStrangerDoesNot() {
+        let fork = TestBundle(values: [
+            "HermesAPSEnvironment": "production",
+            "CFBundleIdentifier": "com.ofekbenshitrit.hermex"
+        ])
+        XCTAssertEqual(PushBuildIdentity(bundle: fork)?.bundleID, "com.ofekbenshitrit.hermex")
+
+        let stranger = TestBundle(values: [
+            "HermesAPSEnvironment": "production",
+            "CFBundleIdentifier": "com.example.someoneelses.app"
+        ])
+        XCTAssertNil(PushBuildIdentity(bundle: stranger))
+    }
+
     func testBuiltAppDeclaresBothTheEntitlementMirrorAndTheAccessGroup() {
         let appBundle = Bundle.main
         XCTAssertNotNil(PushEnvironment.current(bundle: appBundle),

@@ -49,3 +49,9 @@ Lives in: `HermesMobile/Push/PushRegistrar.swift`
 `forget(for:)` is the teardown for a connection or server the user removed, and unlike `disable(for:)` it never fails: the keys go whether or not the relay could be told, because the user has already thrown the connection away and an unreachable relay must not leave credentials behind. The relay drops the device on its own once Apple reports the token invalid. A device another entry for the same host still uses stays registered, and so does one when the Keychain cannot say whether another entry uses it.
 
 Lives in: `HermesMobile/Push/PushRegistrar.swift`
+
+## Accept the fork's own bundle identifier
+
+Push registration is gated on a bundle identifier the relay can address, and the list held upstream's two identifiers only. A self-hosted build under its own App ID (`com.ofekbenshitrit.hermex`) therefore failed at `PushBuildIdentity` with `unsupportedBuild`: the enable flow stopped at "Register for notifications" and reported "This build of Hermex can’t receive push notifications", even though the `aps-environment` entitlement, the relay address and the pairing were all correct. `PushBundleIdentifier.supported` lists the fork's identifier beside upstream's; an identifier outside the list still resolves to nil, so a build the relay cannot address never registers.
+
+Lives in: `HermesMobile/Push/PushEnvironment.swift`
